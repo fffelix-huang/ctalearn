@@ -587,6 +587,59 @@ class TestRankIC:
 
         assert_df_equal(result, expected)
 
+    def test_late_listed_asset_keeps_other_rows(self) -> None:
+        # D has no price until day 2. Days 0-1 must still get an IC from A, B, C
+        # instead of being dropped because one asset is missing.
+        signals = create_df(
+            {"A": [3, 1, 4], "B": [1, 3, 1], "C": [2, 2, 3], "D": [9, 9, 2]}
+        )
+        prices = create_df(
+            {
+                "A": [100, 110, 110, 121],
+                "B": [100, 95, 100, 100],
+                "C": [100, 102, 99, 102],
+                "D": [None, None, 100, 90],
+            }
+        )
+
+        result = rank_ic(signals, prices, horizon=1)
+        expected = create_df(
+            {
+                "rank_ic": [
+                    self.spearman_corr([3, 1, 2], [3, 1, 2]),
+                    self.spearman_corr([1, 3, 2], [2, 3, 1]),
+                    self.spearman_corr([4, 1, 3, 2], [4, 2, 3, 1]),
+                ]
+            }
+        )
+
+        assert_df_equal(result, expected)
+
+    def test_undefined_ic_kept_as_null_row(self) -> None:
+        # Day 1 signal ties across every asset, so IC is undefined there. The row
+        # must stay (as null) so the output grid remains continuous.
+        signals = create_df({"A": [3, 0, 4], "B": [1, 0, 1], "C": [2, 0, 3]})
+        prices = create_df(
+            {
+                "A": [100, 110, 110, 121],
+                "B": [100, 95, 100, 100],
+                "C": [100, 102, 99, 102],
+            }
+        )
+
+        result = rank_ic(signals, prices, horizon=1)
+        expected = create_df({"rank_ic": [1.0, None, 1.0]})
+
+        assert_df_equal(result, expected)
+
+    def test_single_price_bar_returns_empty(self) -> None:
+        signals = create_df({"A": [1.0], "B": [2.0]})
+        prices = create_df({"A": [100.0], "B": [50.0]})
+
+        result = rank_ic(signals, prices, horizon=1)
+
+        assert len(result._df) == 0
+
     def test_non_dataframe_raises(self) -> None:
         prices = create_df({"AAA": [100.0, 110.0]}, freq="1d")
         not_a_df: Any = [1.0, 2.0]

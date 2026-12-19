@@ -558,8 +558,11 @@ def rank_ic(signal: DataFrame, price: DataFrame, horizon: int = 1) -> DataFrame:
     Returns
     -------
     DataFrame
-        A DataFrame containing the Rank IC time series.
-        Columns: [time_col, 'rank_ic']
+        A DataFrame containing the Rank IC time series on a continuous grid.
+        Columns: [time_col, 'rank_ic']. Bars where IC is undefined (e.g. all
+        signals tied, or fewer than 2 assets with both signal and return) are
+        null rather than dropped. Assets missing on a bar are excluded from
+        that bar's IC only.
 
     Raises
     ------
@@ -584,24 +587,32 @@ def rank_ic(signal: DataFrame, price: DataFrame, horizon: int = 1) -> DataFrame:
     signal_cols = set(signal._df.columns) - {signal.time_col}
     common_assets = sorted(list(price_cols & signal_cols))
 
-    if not common_assets:
+    # No common assets, or a single price bar (freq is None): no future returns.
+    if not common_assets or price.freq is None:
         return price._empty()
 
     start_time = signal._df[signal.time_col][0]
     end_time = signal._df[signal.time_col][-1]
 
     future_returns = price / ts_delay(price, horizon) - 1
-    future_returns = future_returns.drop_nulls()
-    future_returns = future_returns.shift_time(
-        -timedelta(seconds=future_returns.freq * horizon)
-    )
+    future_returns = future_returns.shift_time(-timedelta(seconds=price.freq * horizon))
 
     future_returns = future_returns.filter(
         (pl.col(price.time_col) >= start_time) & (pl.col(price.time_col) <= end_time)
     )
 
-    if len(future_returns._df) == 0:
+    # Trim to the span where any asset has a future return, but keep interior
+    # bars (even with some or all assets missing) so the output grid stays
+    # continuous. Missing pairs are dropped per asset below, not per row.
+    has_return = future_returns._df.select(
+        pl.any_horizontal(pl.col(common_assets).is_not_null())
+    ).to_series()
+    valid_idx = has_return.arg_true()
+    if len(valid_idx) == 0:
         return price._empty()
+    future_returns = future_returns.slice(
+        valid_idx[0], valid_idx[-1] - valid_idx[0] + 1
+    )
 
     # Return Long Table: [time, asset, return]
     return_long = (
@@ -637,14 +648,16 @@ def rank_ic(signal: DataFrame, price: DataFrame, horizon: int = 1) -> DataFrame:
 
     aligned = aligned.drop_nulls(subset=["signal", "return"])
 
-    ic_df = (
-        aligned.group_by(future_returns.time_col)
-        .agg(pl.corr("signal", "return", method="spearman").alias("rank_ic"))
-        .sort(price.time_col)
+    ic_df = aligned.group_by(future_returns.time_col).agg(
+        pl.corr("signal", "return", method="spearman").alias("rank_ic")
     )
 
-    ic_df = ic_df.filter(
-        pl.col("rank_ic").is_not_null() & pl.col("rank_ic").is_not_nan()
+    # Bars where IC is undefined (e.g. tied signals, <2 valid assets) stay as
+    # null rows rather than being dropped, so rolling ops see the true spacing.
+    ic_df = (
+        future_returns._df.select(future_returns.time_col)
+        .join(ic_df, on=future_returns.time_col, how="left", maintain_order="left")
+        .with_columns(pl.col("rank_ic").fill_nan(None))
     )
 
     return DataFrame(
