@@ -135,6 +135,40 @@ class TestSimulateTrade:
         )
         assert_df_equal(result, expected)
 
+    def test_missing_price_marks_at_last_price(self) -> None:
+        # a has no price on day 2: hold it at its last price (110), not at 0,
+        # and don't rebalance b against a NAV that dropped by a's value.
+        prices = create_df({"a": [100, 110, None, 121], "b": [50, 50, 50, 50]})
+        weights = create_df({"a": [0.5] * 4, "b": [0.5] * 4})
+        result = simulate_trade(weights, prices, fee=0.0, initial_cash=1000.0)
+        expected = create_df(
+            {
+                "nav": [1000.0, 1050.0, 1050.0, 1102.5],
+                "turnover": [1000.0, 50.0, 0.0, 52.5],
+            }
+        )
+        assert_df_equal(result, expected)
+
+    def test_missing_price_charges_no_extra_fee(self) -> None:
+        # Flat prices: a gap must not trigger a sell-then-rebuy round trip.
+        prices = create_df({"a": [100, 100, None, 100, 100], "b": [50] * 5})
+        weights = create_df({"a": [0.5] * 5, "b": [0.5] * 5})
+        result = simulate_trade(weights, prices, fee=0.01, initial_cash=1000.0)
+        expected = create_df(
+            {"nav": [990.0] * 5, "turnover": [1000.0, 0.0, 0.0, 0.0, 0.0]}
+        )
+        assert_df_equal(result, expected)
+
+    def test_unpriced_asset_not_traded_until_first_price(self) -> None:
+        # a has no price yet: its target share of capital stays in cash.
+        prices = create_df({"a": [None, None, 100, 100], "b": [50] * 4})
+        weights = create_df({"a": [0.5] * 4, "b": [0.5] * 4})
+        result = simulate_trade(weights, prices, fee=0.0, initial_cash=1000.0)
+        expected = create_df(
+            {"nav": [1000.0] * 4, "turnover": [500.0, 0.0, 500.0, 0.0]}
+        )
+        assert_df_equal(result, expected)
+
     def test_empty_weights_raises(self) -> None:
         prices = create_df({"asset": [100, 110]}, freq="1d")
         weights = DataFrame(

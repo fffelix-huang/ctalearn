@@ -27,6 +27,11 @@ def simulate_trade(
     price bar). Because price moves alter realized weights, rebalancing
     happens on every bar even when target weights are unchanged.
 
+    An asset with a missing price on a bar is not traded on that bar and is
+    marked at its last valid price. An asset with no valid price yet is not
+    traded, so its target share of capital stays in cash. Note that a
+    delisted asset (no price ever again) stays held at its last price.
+
     Parameters
     ----------
     weights : DataFrame
@@ -115,6 +120,9 @@ def simulate_trade(
         cash = initial_cash
         shares = np.zeros(n_assets, dtype=np.float64)
         current_target_weights = np.zeros(n_assets, dtype=np.float64)
+        # Last valid price per asset: a held asset with a missing price is
+        # marked here instead of at 0, so the gap doesn't fake a NAV drop.
+        last_prices = np.full(n_assets, np.nan, dtype=np.float64)
 
         w_ptr = 0
         # Flag to check if we have received the first weight signal
@@ -123,6 +131,9 @@ def simulate_trade(
         for p_idx in range(n_prices):
             t_p = price_times[p_idx]
             current_prices = price_values[p_idx]
+            for i in range(n_assets):
+                if not np.isnan(current_prices[i]):
+                    last_prices[i] = current_prices[i]
 
             # 1. Update target weights if new signal exists
             # If multiple weight signals occur before the current price timestamp,
@@ -138,8 +149,8 @@ def simulate_trade(
             # 2. Calculate Pre-Trade NAV (Mark to Market)
             current_invest_value = 0.0
             for i in range(n_assets):
-                if not np.isnan(current_prices[i]):
-                    current_invest_value += shares[i] * current_prices[i]
+                if not np.isnan(last_prices[i]):
+                    current_invest_value += shares[i] * last_prices[i]
 
             equity_pre_trade = cash + current_invest_value
 
@@ -193,8 +204,8 @@ def simulate_trade(
             # 4. Calculate Post-Trade NAV
             final_invest_value = 0.0
             for i in range(n_assets):
-                if not np.isnan(current_prices[i]):
-                    final_invest_value += shares[i] * current_prices[i]
+                if not np.isnan(last_prices[i]):
+                    final_invest_value += shares[i] * last_prices[i]
 
             final_nav = cash + final_invest_value
 
