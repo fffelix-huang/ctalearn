@@ -319,14 +319,9 @@ class DataFrame:
             .alias(self.time_col)
             .to_frame()
         )
-        # Bound the forward-fill to one bar so gaps larger than `freq` stay null
-        # instead of being fabricated from the last known value.
-        return grid.join_asof(
-            df,
-            on=self.time_col,
-            strategy="backward",
-            tolerance=timedelta(seconds=freq),
-        )
+        # Exact match only: missing bars stay null rather than being fabricated
+        # from the last known value. Callers that want filling use `ts_ffill`.
+        return grid.join(df, on=self.time_col, how="left", maintain_order="left")
 
     def _empty(self) -> "DataFrame":
         return DataFrame(

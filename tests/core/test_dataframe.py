@@ -134,7 +134,7 @@ class TestDataFrame:
         d = DataFrame(df, "ts")
         assert d.freq is None
 
-    def test_ensure_dense_fills_gaps(self) -> None:
+    def test_ensure_dense_leaves_gaps_null(self) -> None:
         df = pl.DataFrame(
             {
                 "ts": [datetime(2023, 1, 1, 10, 0, 0), datetime(2023, 1, 1, 10, 0, 20)],
@@ -149,7 +149,7 @@ class TestDataFrame:
             .select("val")
             .item()
         )
-        assert val_10 == 10
+        assert val_10 is None
 
     def test_ensure_dense_maintains_explicit_nulls(self) -> None:
         df_raw = pl.DataFrame(
@@ -165,13 +165,12 @@ class TestDataFrame:
 
         d = DataFrame(df_raw, "ts", freq=600)
 
-        # within one bar of 1:00 -> forward-filled
+        # every inserted grid point -> null, not fabricated
         val_110 = (
             d.filter(pl.col("ts") == datetime(2023, 1, 1, 1, 10)).select("val").item()
         )
-        assert val_110 == 1
+        assert val_110 is None
 
-        # beyond one bar (gap) -> null, not fabricated
         val_150 = (
             d.filter(pl.col("ts") == datetime(2023, 1, 1, 1, 50)).select("val").item()
         )
@@ -188,7 +187,7 @@ class TestDataFrame:
         assert val_210 is None
 
     def test_ensure_dense_bounds_large_gaps(self) -> None:
-        # Bug 8a: gaps larger than one bar must be null, not backfilled.
+        # Gaps are never filled: every missing bar is null, including the first.
         base = datetime(2023, 1, 1)
         df = pl.DataFrame(
             {
@@ -211,14 +210,14 @@ class TestDataFrame:
             )
 
         assert val_at(60) == 20.0  # real
-        assert val_at(120) == 20.0  # one bar after real -> filled
+        assert val_at(120) is None  # first bar of gap -> null, not 20.0
         assert val_at(180) is None  # two bars into gap -> null
         assert val_at(540) is None
         assert val_at(600) == 99.0  # real
 
     def test_ensure_dense_nan_barrier(self) -> None:
         # A float NaN at a real point is preserved and is not skipped over to
-        # forward-fill an earlier non-NaN value; fill stays bounded to one bar.
+        # forward-fill an earlier non-NaN value; gaps are never filled.
         base = datetime(2023, 1, 1)
         df = pl.DataFrame(
             {
@@ -235,11 +234,11 @@ class TestDataFrame:
                 .item()
             )
 
-        assert val_at(10) == 1.0  # one bar after real 1.0 -> filled
-        assert val_at(20) is None  # two bars -> null, NOT 1.0
-        assert val_at(30) != val_at(30) or val_at(30) is None  # NaN preserved
-        assert val_at(40) != val_at(40)  # NaN carried one bar (still NaN, not 1.0)
-        assert val_at(50) is None  # beyond one bar -> null
+        assert val_at(10) is None  # gap -> null, NOT 1.0
+        assert val_at(20) is None
+        assert val_at(30) != val_at(30)  # real NaN preserved
+        assert val_at(40) is None  # gap after NaN -> null, NaN not carried
+        assert val_at(50) is None
 
     def test_align_different_freq_null_barrier(self) -> None:
         # In the different-freq align path, a null at a real source point stays

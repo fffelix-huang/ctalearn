@@ -31,7 +31,7 @@ The library is a cross-sectional / time-series alpha research toolkit. Everythin
 - `freq`: integer seconds between bars (auto-detected from min diff, or supplied)
 - `name`: lineage string that accumulates operator call history (for debugging)
 
-On construction the class sorts by time, validates regular sampling, and calls `_ensure_dense` to fill gaps using `join_asof`. This dense-grid guarantee is what makes the fast-path in `@auto_align` safe: if two DataFrames share the same `freq`, start, and end they are assumed to be row-aligned and no explicit join is performed.
+On construction the class sorts by time, validates regular sampling, and calls `_ensure_dense` to insert missing bars onto the grid as null (exact match; never forward-filled — callers use `ts_ffill` for that). This dense-grid guarantee is what makes the fast-path in `@auto_align` safe: if two DataFrames share the same `freq`, start, and end they are assumed to be row-aligned and no explicit join is performed.
 
 Arithmetic operators (`+`, `-`, `*`, `/`) use the `@auto_align` decorator which inner-joins on the time column before delegating to the concrete `_*_aligned` method. Scalar operands bypass alignment.
 
