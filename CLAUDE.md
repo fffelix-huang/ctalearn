@@ -31,9 +31,9 @@ The library is a cross-sectional / time-series alpha research toolkit. Everythin
 - `freq`: integer seconds between bars (auto-detected from min diff, or supplied)
 - `name`: lineage string that accumulates operator call history (for debugging)
 
-On construction the class sorts by time, validates regular sampling, and calls `_ensure_dense` to insert missing bars onto the grid as null (exact match; never forward-filled — callers use `ts_ffill` for that). This dense-grid guarantee is what makes the fast-path in `@auto_align` safe: if two DataFrames share the same `freq`, start, and end they are assumed to be row-aligned and no explicit join is performed.
+On construction the class sorts by time, validates regular sampling, and calls `_ensure_dense` to insert missing bars onto the grid as null (exact match; never forward-filled — callers use `ts_ffill` for that). This dense-grid guarantee is what makes the fast path in `_align_for_binary` safe: if two DataFrames share the same `freq`, start, and end they are assumed to be row-aligned and no explicit join is performed.
 
-Arithmetic operators (`+`, `-`, `*`, `/`) use the `@auto_align` decorator which inner-joins on the time column before delegating to the concrete `_*_aligned` method. Scalar operands bypass alignment.
+Arithmetic operators (`+`, `-`, `*`, `/`) all go through `_binary`: frame operands are inner-joined on the time column (`_align_for_binary`) and only shared value columns are kept; scalar operands bypass alignment. Results that stay on the same grid are wrapped via `_derive` (no re-validation).
 
 `__getattr__` proxies unknown attribute access to `_df`, wrapping any returned `pl.DataFrame` back into a `DataFrame`. This lets callers call most Polars methods transparently. Internal construction that is already validated uses `_skip_validate=True` to avoid redundant O(N) work.
 

@@ -1,90 +1,11 @@
 import math
+import operator
 from collections.abc import Callable
 from datetime import timedelta
 from functools import reduce, wraps
 from typing import Any
 
 import polars as pl
-
-
-def _return_empty_aligned(
-    df_self: "DataFrame",
-    df_other: "DataFrame",
-    method: Callable[..., "DataFrame"],
-    common_cols: list[str],
-    freq: int | None,
-) -> "DataFrame":
-    """Helper to return empty result with correct schema."""
-    time_col = df_self.time_col
-    other_time_col = df_other.time_col
-    cols_to_keep = [time_col] + common_cols
-
-    df1_empty = df_self._df.clear().select([pl.col(c) for c in cols_to_keep])
-    df2_empty = (
-        df_other._df.clear()
-        .rename({other_time_col: time_col})
-        .select([pl.col(c) for c in cols_to_keep])
-    )
-
-    return method(
-        df_self,
-        DataFrame(df1_empty, time_col, freq, df_self.name, _skip_validate=True),
-        DataFrame(df2_empty, time_col, freq, df_other.name, _skip_validate=True),
-    )
-
-
-def auto_align(
-    method: Callable[..., "DataFrame"],
-) -> Callable[..., Any]:
-    """
-    Decorator for operators (+, -, *, /).
-    Includes a FAST PATH to skip alignment if DFs are already matched.
-    Otherwise, enforces 'inner' alignment.
-    """
-
-    @wraps(method)
-    def wrapper(self: "DataFrame", other: Any) -> Any:
-        if not isinstance(other, DataFrame):
-            return NotImplemented
-
-        # If metadata matches perfectly, row N of self corresponds to row N of other.
-        # We assume __init__ guaranteed dense data if freq is present.
-        has_data = len(self._df) > 0 and len(other._df) > 0
-
-        if (
-            has_data
-            and self.freq is not None
-            and other.freq is not None
-            and self.freq == other.freq
-            and len(self._df) == len(other._df)
-        ):
-            # Check Start Time and End Time
-            start_match = self._df[self.time_col][0] == other._df[other.time_col][0]
-            end_match = self._df[self.time_col][-1] == other._df[other.time_col][-1]
-
-            if start_match and end_match:
-                # Skip align() overhead.
-                return method(self, self, other)
-
-        # Explicit Inner Align
-        df1_aligned, df2_aligned = self.align(other, how="inner")
-
-        # Handle empty intersection gracefully
-        if len(df1_aligned._df) == 0:
-            time_col = self.time_col
-            other_time_col = other.time_col
-            cols_self = set(self._df.columns)
-            cols_other = set(other._df.columns)
-            common_cols = sorted(
-                list((cols_self & cols_other) - {time_col, other_time_col})
-            )
-            return _return_empty_aligned(
-                self, other, method, common_cols, df1_aligned.freq
-            )
-
-        return method(self, df1_aligned, df2_aligned)
-
-    return wrapper
 
 
 class DataFrame:
@@ -141,14 +62,18 @@ class DataFrame:
             raise ValueError(f"expected a single value column, got {cols}")
         return cols[0]
 
-    def copy(self) -> "DataFrame":
+    def _derive(self, df: pl.DataFrame, name: str | None = None) -> "DataFrame":
+        """Wrap a result that stays on this frame's grid, skipping validation."""
         return DataFrame(
-            self._df.clone(),
+            df,
             self.time_col,
             self.freq,
-            self.name,
+            self.name if name is None else name,
             _skip_validate=True,
         )
+
+    def copy(self) -> "DataFrame":
+        return self._derive(self._df.clone())
 
     def rename(self, mapping: dict[str, str], inplace: bool = False) -> "DataFrame":
         new_df = self._df.rename(mapping)
@@ -172,14 +97,7 @@ class DataFrame:
         new_df = self._df.with_columns(
             (pl.col(self.time_col) + delta).alias(self.time_col)
         )
-
-        return DataFrame(
-            new_df,
-            self.time_col,
-            self.freq,
-            f"{self.name}.shift_time({delta!r})",
-            _skip_validate=True,
-        )
+        return self._derive(new_df, f"{self.name}.shift_time({delta!r})")
 
     def concat(self, other: "DataFrame", how: str = "inner") -> "DataFrame":
         if not isinstance(other, DataFrame):
@@ -198,8 +116,9 @@ class DataFrame:
         self, other: "DataFrame", how: str = "inner"
     ) -> tuple["DataFrame", "DataFrame"]:
         """
-        Explicitly align two DataFrames.
-        :param how: 'inner' (Intersection) or 'outer' (Union + FFill)
+        Explicitly align two DataFrames onto a shared grid at the gcd of their freqs.
+        :param how: 'inner' (intersection) or 'outer' (union). Each value is carried
+            forward at most within its own source bar; gaps stay null.
         """
         if not isinstance(other, DataFrame):
             raise TypeError("Can only align with another DataFrame")
@@ -324,27 +243,13 @@ class DataFrame:
         return grid.join(df, on=self.time_col, how="left", maintain_order="left")
 
     def _empty(self) -> "DataFrame":
-        return DataFrame(
-            self._df.clear(), self.time_col, self.freq, self.name, _skip_validate=True
-        )
+        return self._derive(self._df.clear())
 
     def select(self, *exprs: Any, **named_exprs: Any) -> "DataFrame":
-        return DataFrame(
-            self._df.select(*exprs, **named_exprs),
-            self.time_col,
-            self.freq,
-            self.name,
-            _skip_validate=True,
-        )
+        return self._derive(self._df.select(*exprs, **named_exprs))
 
     def with_columns(self, *exprs: Any, **named_exprs: Any) -> "DataFrame":
-        return DataFrame(
-            self._df.with_columns(*exprs, **named_exprs),
-            self.time_col,
-            self.freq,
-            self.name,
-            _skip_validate=True,
-        )
+        return self._derive(self._df.with_columns(*exprs, **named_exprs))
 
     @property
     def columns(self) -> list[str]:
@@ -361,213 +266,104 @@ class DataFrame:
             def proxy(*args: Any, **kwargs: Any) -> Any:
                 result = attr(*args, **kwargs)
                 if isinstance(result, pl.DataFrame):
-                    return DataFrame(
-                        result, self.time_col, self.freq, self.name, _skip_validate=True
-                    )
+                    return self._derive(result)
                 return result
 
             return proxy
         return attr
 
-    @auto_align
-    def _add_aligned(self, df1: "DataFrame", df2: "DataFrame") -> "DataFrame":
-        cols1 = set(df1._df.columns) - {self.time_col}
-        cols2 = set(df2._df.columns) - {self.time_col}
-        common_cols = sorted(list(cols1 & cols2))
+    def _align_for_binary(self, other: "DataFrame") -> tuple["DataFrame", "DataFrame"]:
+        """Inner-align two frames for an element-wise op.
 
-        res = df1._df.select(
-            pl.col(self.time_col),
-            *[(pl.col(c) + df2._df[c]).alias(c) for c in common_cols],
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            df1.freq,
-            f"({df1.name} + {df2.name})",
-            _skip_validate=True,
-        )
+        Fast path: equal freq, length, start and end on the dense grid mean
+        row i of both frames is the same timestamp, so the join is skipped.
+        """
+        if (
+            len(self._df) > 0
+            and len(other._df) > 0
+            and self.freq is not None
+            and self.freq == other.freq
+            and len(self._df) == len(other._df)
+            and self._df[self.time_col][0] == other._df[other.time_col][0]
+            and self._df[self.time_col][-1] == other._df[other.time_col][-1]
+        ):
+            return self, other
+        return self.align(other, how="inner")
 
-    @auto_align
-    def _sub_aligned(self, df1: "DataFrame", df2: "DataFrame") -> "DataFrame":
-        cols1 = set(df1._df.columns) - {self.time_col}
-        cols2 = set(df2._df.columns) - {self.time_col}
-        common_cols = sorted(list(cols1 & cols2))
+    def _binary(
+        self,
+        other: Any,
+        op: Callable[[Any, Any], Any],
+        symbol: str,
+        reflected: bool = False,
+    ) -> "DataFrame":
+        """Apply ``op`` element-wise against a scalar or another DataFrame.
 
-        res = df1._df.select(
-            pl.col(self.time_col),
-            *[(pl.col(c) - df2._df[c]).alias(c) for c in common_cols],
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            df1.freq,
-            f"({df1.name} - {df2.name})",
-            _skip_validate=True,
-        )
+        Frame operands are inner-aligned on time and only shared value columns
+        are kept. ``reflected`` puts a scalar on the left (``__radd__`` etc.).
+        """
+        if isinstance(other, DataFrame) and not reflected:
+            df1, df2 = self._align_for_binary(other)
+            cols1 = set(df1._df.columns) - {self.time_col}
+            cols2 = set(df2._df.columns) - {self.time_col}
+            res = df1._df.select(
+                pl.col(self.time_col),
+                *[op(pl.col(c), df2._df[c]).alias(c) for c in sorted(cols1 & cols2)],
+            )
+            return DataFrame(
+                res,
+                self.time_col,
+                df1.freq,
+                f"({df1.name} {symbol} {df2.name})",
+                _skip_validate=True,
+            )
 
-    @auto_align
-    def _mul_aligned(self, df1: "DataFrame", df2: "DataFrame") -> "DataFrame":
-        cols1 = set(df1._df.columns) - {self.time_col}
-        cols2 = set(df2._df.columns) - {self.time_col}
-        common_cols = sorted(list(cols1 & cols2))
-
-        res = df1._df.select(
-            pl.col(self.time_col),
-            *[(pl.col(c) * df2._df[c]).alias(c) for c in common_cols],
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            df1.freq,
-            f"({df1.name} * {df2.name})",
-            _skip_validate=True,
-        )
-
-    @auto_align
-    def _truediv_aligned(self, df1: "DataFrame", df2: "DataFrame") -> "DataFrame":
-        cols1 = set(df1._df.columns) - {self.time_col}
-        cols2 = set(df2._df.columns) - {self.time_col}
-        common_cols = sorted(list(cols1 & cols2))
-
-        res = df1._df.select(
-            pl.col(self.time_col),
-            *[(pl.col(c) / df2._df[c]).alias(c) for c in common_cols],
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            df1.freq,
-            f"({df1.name} / {df2.name})",
-            _skip_validate=True,
+        values = pl.exclude(self.time_col)
+        if reflected:
+            expr, name = op(other, values), f"({other} {symbol} {self.name})"
+        else:
+            expr, name = op(values, other), f"({self.name} {symbol} {other})"
+        return self._derive(
+            self._df.select(pl.col(self.time_col), expr.name.keep()), name
         )
 
     def __add__(self, other: Any) -> "DataFrame":
-        if isinstance(other, DataFrame):
-            result: DataFrame = self._add_aligned(other)
-            return result
-        res = self._df.select(
-            pl.col(self.time_col), (pl.exclude(self.time_col) + other).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({self.name} + {str(other)})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.add, "+")
 
     def __radd__(self, other: Any) -> "DataFrame":
-        res = self._df.select(
-            pl.col(self.time_col), (other + pl.exclude(self.time_col)).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({str(other)} + {self.name})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.add, "+", reflected=True)
 
     def __sub__(self, other: Any) -> "DataFrame":
-        if isinstance(other, DataFrame):
-            result: DataFrame = self._sub_aligned(other)
-            return result
-        res = self._df.select(
-            pl.col(self.time_col), (pl.exclude(self.time_col) - other).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({self.name} - {str(other)})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.sub, "-")
 
     def __rsub__(self, other: Any) -> "DataFrame":
-        res = self._df.select(
-            pl.col(self.time_col), (other - pl.exclude(self.time_col)).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({str(other)} - {self.name})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.sub, "-", reflected=True)
 
     def __mul__(self, other: Any) -> "DataFrame":
-        if isinstance(other, DataFrame):
-            result: DataFrame = self._mul_aligned(other)
-            return result
-        res = self._df.select(
-            pl.col(self.time_col), (pl.exclude(self.time_col) * other).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({self.name} * {str(other)})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.mul, "*")
 
     def __rmul__(self, other: Any) -> "DataFrame":
-        res = self._df.select(
-            pl.col(self.time_col), (other * pl.exclude(self.time_col)).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({str(other)} * {self.name})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.mul, "*", reflected=True)
 
     def __truediv__(self, other: Any) -> "DataFrame":
-        if isinstance(other, DataFrame):
-            result: DataFrame = self._truediv_aligned(other)
-            return result
-        res = self._df.select(
-            pl.col(self.time_col), (pl.exclude(self.time_col) / other).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({self.name} / {str(other)})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.truediv, "/")
 
     def __rtruediv__(self, other: Any) -> "DataFrame":
-        res = self._df.select(
-            pl.col(self.time_col), (other / pl.exclude(self.time_col)).name.keep()
-        )
-        return DataFrame(
-            res,
-            self.time_col,
-            self.freq,
-            f"({str(other)} / {self.name})",
-            _skip_validate=True,
-        )
+        return self._binary(other, operator.truediv, "/", reflected=True)
 
     def abs(self) -> "DataFrame":
-        return DataFrame(
+        return self._derive(
             self._df.select(
                 pl.col(self.time_col), pl.exclude(self.time_col).abs().name.keep()
             ),
-            self.time_col,
-            self.freq,
             f"{self.name}.abs()",
-            _skip_validate=True,
         )
 
     def __abs__(self) -> "DataFrame":
         return self.abs()
 
     def __neg__(self) -> "DataFrame":
-        return DataFrame(
+        return self._derive(
             self._df.select(pl.col(self.time_col), -pl.exclude(self.time_col)),
-            self.time_col,
-            self.freq,
             f"-{self.name}",
-            _skip_validate=True,
         )

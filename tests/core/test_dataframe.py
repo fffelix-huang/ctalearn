@@ -680,9 +680,3 @@ class TestDataFrame:
         assert df.abs()._df["val"].to_list() == [3.0, 4.0]
         assert df.abs().name == "d.abs()"
         assert abs(df)._df["val"].to_list() == [3.0, 4.0]
-
-    def test_aligned_op_non_dataframe_returns_notimplemented(
-        self, df_a: DataFrame
-    ) -> None:
-        # The @auto_align wrapper short-circuits non-DataFrame operands.
-        assert df_a._add_aligned(123) is NotImplemented
