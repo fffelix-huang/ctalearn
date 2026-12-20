@@ -62,8 +62,8 @@ def _sortino_ratio(pnl: DataFrame) -> float:
 
 def _max_drawdown(pnl: DataFrame) -> float:
     """
-    Calculate the maximum drawdown.
-    Min(CumProd - CumMax(CumSum))
+    Calculate the maximum drawdown as a positive fraction.
+    max((peak - nav) / peak), nav = CumProd(1 + pnl), peak = CumMax(nav)
     """
     pnl = pnl.copy()
 
@@ -119,7 +119,7 @@ def _value_at_risk(pnl: DataFrame, alpha: float = 0.95) -> float:
     Parameters
     ----------
     pnl : DataFrame
-        Log Returns.
+        Per-bar simple returns (single series).
     alpha : float, default=0.95
         Confidence level (e.g., 0.95 means we look at the worst 5%).
 
@@ -145,7 +145,7 @@ def _conditional_value_at_risk(pnl: DataFrame, alpha: float = 0.95) -> float:
     Parameters
     ----------
     pnl : DataFrame
-        Log Returns.
+        Per-bar simple returns (single series).
     alpha : float, default=0.95
         Confidence level (e.g., 0.95 means we look at the worst 5%).
 
