@@ -2,10 +2,25 @@ from typing import Any
 from unittest.mock import patch
 
 import numpy as np
+import polars as pl
 import pytest
 
 import ctalearn.metrics._backtest as backtest_module
-from ctalearn.metrics._backtest import Backtest
+from ctalearn.metrics._backtest import (
+    Backtest,
+    _annual_return,
+    _calmar_ratio,
+    _conditional_value_at_risk,
+    _kurtosis,
+    _longest_drawdown_duration,
+    _max_drawdown,
+    _sharpe_ratio,
+    _skewness,
+    _sortino_ratio,
+    _sr_mdd_ratio,
+    _value_at_risk,
+    _winrate,
+)
 from ctalearn.metrics._performance_metrics import simulate_trade
 from ctalearn.testing.dataframe import assert_df_equal
 from tests.metrics.test_performance_metrics import create_df
@@ -182,3 +197,198 @@ class TestSeries:
         assert_df_equal(bt.nav, sim.select(sim.time_col, "nav"))
         assert_df_equal(bt.turnover, sim.select(sim.time_col, "turnover"))
         assert bt.pnl.value_col == "pnl"
+
+
+class TestSharpeRatio:
+    def test_constant_pnl(self) -> None:
+        # Std is 0 -> Sharpe 0
+        pnl = create_df({"pnl": [0.01] * 5}, freq="1d")
+        np.testing.assert_almost_equal(_sharpe_ratio(pnl), 0.0)
+
+    def test_volatile_pnl(self) -> None:
+        # Freq 1d -> Factor 365
+        pnl = create_df({"pnl": [-0.01, 0.03]}, freq="1d")
+        sr = _sharpe_ratio(pnl)
+
+        mean = 0.01
+        std = np.std([-0.01, 0.03], ddof=1)
+        expected = (mean / std) * np.sqrt(365.0)
+        np.testing.assert_almost_equal(sr, expected)
+
+
+class TestSortinoRatio:
+    def test_basic(self) -> None:
+        pnl = create_df({"pnl": [0.01, 0.02, -0.015, -0.008, 0.007]}, freq="1d")
+        result = _sortino_ratio(pnl)
+        # Downside deviation averages min(r, 0)^2 over ALL bars, not just losers.
+        r = np.array([0.01, 0.02, -0.015, -0.008, 0.007])
+        downside_std = np.sqrt(np.mean(np.minimum(r, 0.0) ** 2))
+        expected = r.mean() / downside_std * np.sqrt(365.0)
+        np.testing.assert_almost_equal(result, expected)
+
+    def test_downside_denominator_is_all_bars(self) -> None:
+        # 1 loser in 4 bars: downside_std = sqrt(0.02^2 / 4) = 0.01, not 0.02.
+        pnl = create_df({"pnl": [0.02, 0.02, 0.02, -0.02]}, freq="1d")
+        result = _sortino_ratio(pnl)
+        expected = 0.01 / 0.01 * np.sqrt(365.0)
+        np.testing.assert_almost_equal(result, expected)
+
+    def test_no_drawdown(self) -> None:
+        pnl = create_df({"pnl": [0.01] * 5})
+        result = _sortino_ratio(pnl)
+        np.testing.assert_almost_equal(result, 0.0)
+
+
+class TestMaxDrawdown:
+    def test_basic_drawdown(self) -> None:
+        # PnL: 0, 1, -0.5, 1.5, -1
+        # Cum: 0, 1, 0.5, 2.0, 1.0
+        # Peak:0, 1, 1.0, 2.0, 2.0
+        # DD:  0, 0, 0.5, 0.0, 1.0
+        # MaxDD: 1.0
+        pnl = create_df({"pnl": [0.0, 1.0, -0.5, 1.5, -1]}, freq="1d")
+        np.testing.assert_almost_equal(_max_drawdown(pnl), 1.0)
+
+    def test_no_drawdown(self) -> None:
+        pnl = create_df({"pnl": [0.1, 0.1, 0.1]}, freq="1d")
+        np.testing.assert_almost_equal(_max_drawdown(pnl), 0.0)
+
+
+class TestAnnualReturn:
+    def test_annual_return(self) -> None:
+        pnl = create_df({"pnl": [0.01, 0.01]}, freq="1d")
+        cagr = _annual_return(pnl)
+        expected = 1.01**365 - 1
+        np.testing.assert_almost_equal(cagr, expected)
+
+
+class TestCalmarRatio:
+    def test_basic_calmar(self) -> None:
+        pnl = create_df({"pnl": [0.02, -0.01, 0.02]}, freq="1d")
+
+        calmar = _calmar_ratio(pnl)
+
+        returns = np.array([0.02, -0.01, 0.02])
+        ann_ret = np.exp(np.mean(np.log(returns + 1)) * 365.0) - 1
+        mdd = 0.01
+        np.testing.assert_almost_equal(calmar, ann_ret / mdd)
+
+    def test_zero_mdd(self) -> None:
+        pnl = create_df({"pnl": [0.1, 0.1]}, freq="1d")
+        np.testing.assert_almost_equal(_calmar_ratio(pnl), 0.0)
+
+
+class TestSrMddRatio:
+    def test_ratio(self) -> None:
+        # Just verifies division logic
+        pnl = create_df({"pnl": [0.02, -0.01]}, freq="1d")
+        sr = _sharpe_ratio(pnl)
+        mdd = _max_drawdown(pnl)
+        expected = sr / mdd
+
+        result = _sr_mdd_ratio(pnl)
+        np.testing.assert_almost_equal(result, expected)
+
+    def test_zero_mdd(self) -> None:
+        # No drawdown -> mdd 0 -> guard returns 0.0 instead of dividing.
+        pnl = create_df({"pnl": [0.1, 0.1, 0.1]}, freq="1d")
+        np.testing.assert_almost_equal(_sr_mdd_ratio(pnl), 0.0)
+
+
+class TestLongestDrawdownDuration:
+    def test_ldd_days(self) -> None:
+        # Freq = 1d.
+        # PnL sequence creating drawdown of length 2 steps.
+        # Cum: 0 -> 1 -> 0.9 -> 0.8 -> 1.1
+        # Peaks: 0, 1, 1, 1, 1.1
+        # InDD: F, F, T, T, F
+        # Max Run: 2 steps.
+        # Result should be 2 days.
+        pnl = create_df({"pnl": [0.0, 1.0, -0.1, -0.1, 0.3]}, freq="1d")
+
+        ldd = _longest_drawdown_duration(pnl)
+        np.testing.assert_almost_equal(ldd, 2.0)
+
+    def test_ldd_seconds(self) -> None:
+        # Freq = 1s.
+        # Factor = 31536000.
+        # Run = 2 steps.
+        # Days = (2 / 31536000) * 365.
+        # Which is simply: 2 seconds converted to days -> 2 / 86400 days.
+        pnl = create_df({"pnl": [0.0, 1.0, -0.1, -0.1, 0.3]}, freq="1s")
+
+        ldd = _longest_drawdown_duration(pnl)
+        expected_days = 2 / 86400
+        np.testing.assert_almost_equal(ldd, expected_days)
+
+    def test_ldd_zero_factor(self) -> None:
+        # factor == 0 (freq unknown) must not divide-by-zero; return 0.0.
+        pnl = create_df({"pnl": [0.0, 1.0, -0.1, -0.1, 0.3]}, freq="1d")
+        pnl.freq = 0
+        assert _longest_drawdown_duration(pnl) == 0.0
+
+    def test_no_drawdown(self) -> None:
+        # Monotonic equity -> never in drawdown -> max duration None -> 0.0.
+        pnl = create_df({"pnl": [0.1, 0.1, 0.1]}, freq="1d")
+        assert _longest_drawdown_duration(pnl) == 0.0
+
+
+class TestWinrate:
+    def test_winrate(self) -> None:
+        # >0: 2. !=0: 4. WR=0.5
+        pnl = create_df({"pnl": [0.1, -0.1, 0.0, 0.2, -0.2]}, freq="1d")
+        np.testing.assert_almost_equal(_winrate(pnl), 0.5)
+
+    def test_no_trades(self) -> None:
+        pnl = create_df({"pnl": [0.0, 0.0]}, freq="1d")
+        np.testing.assert_almost_equal(_winrate(pnl), 0.0)
+
+
+class TestValueAtRisk:
+    def test_basic(self) -> None:
+        log_returns = create_df({"pnl": [0.04, -0.05, 0.02, -0.01]})
+        var95 = _value_at_risk(log_returns, alpha=0.95)
+        np.testing.assert_almost_equal(var95, -0.044)
+
+    def test_no_drawdown(self) -> None:
+        log_returns = create_df({"pnl": [0.04, 0.05, 0.02, 0.01]})
+        var95 = _value_at_risk(log_returns, alpha=0.95)
+        np.testing.assert_almost_equal(var95, 0.0115)
+
+
+class TestConditionalValueAtRisk:
+    def test_basic(self) -> None:
+        log_returns = create_df({"pnl": [0.04, -0.05, 0.02, -0.01]})
+        cvar95 = _conditional_value_at_risk(log_returns, alpha=0.95)
+        np.testing.assert_almost_equal(cvar95, -0.05)
+
+    def test_no_drawdown(self) -> None:
+        log_returns = create_df({"pnl": [0.04, 0.05, 0.02, 0.01]})
+        cvar95 = _conditional_value_at_risk(log_returns, alpha=0.95)
+        np.testing.assert_almost_equal(cvar95, 0.01)
+
+
+class TestSkewness:
+    def test_basic(self) -> None:
+        pnl = create_df({"pnl": [0.01, -0.02, 0.03, -0.01, 0.05]}, freq="1d")
+        expected = pnl._df.select(pl.col("pnl").skew()).item()
+        np.testing.assert_almost_equal(_skewness(pnl), expected)
+
+
+class TestKurtosis:
+    def test_basic(self) -> None:
+        pnl = create_df({"pnl": [0.01, -0.02, 0.03, -0.01, 0.05]}, freq="1d")
+        expected = pnl._df.select(pl.col("pnl").kurtosis(fisher=True)).item()
+        np.testing.assert_almost_equal(_kurtosis(pnl, fisher=True), expected)
+
+
+class TestRiskMethods:
+    def test_var_and_cvar_use_pnl(self) -> None:
+        prices = create_df({"a": [100, 103, 98, 104, 97, 101, 99]}, freq="1d")
+        weights = create_df({"a": [1.0, 1.0, 0.5, 1.0, -0.5, 1.0, 1.0]}, freq="1d")
+        bt = Backtest(weights, prices, fee=0.001)
+        for alpha in (0.8, 0.95):
+            assert bt.value_at_risk(alpha) == _value_at_risk(bt.pnl, alpha)
+            assert bt.conditional_value_at_risk(alpha) == _conditional_value_at_risk(
+                bt.pnl, alpha
+            )

@@ -76,7 +76,7 @@ Pipeline: `parser` → parse tree → `TypeCheckTransformer` (static type analys
 
 `simulate_trade(weights, prices, fee, initial_cash)` runs a Numba-accelerated backtest. `weights` and `prices` are `DataFrame` instances; the function aligns them and computes portfolio P&L.
 
-`Backtest(weights, prices, fee, initial_cash)` (`_backtest.py`) is the main entry point: it runs `simulate_trade` once and exposes `nav` / `turnover` / `pnl` series plus every metric (`sharpe`, `mdd`, `turnover_ratio`, `margin`, `fitness`, ...) as a `cached_property`; `to_dict()` returns them all. The pnl-based metric functions (`sharpe_ratio(pnl)`, ...) stay as free functions and are what `Backtest` delegates to. `turnover_ratio` (and so `fitness`) uses a second, zero-fee simulation, run lazily and skipped when `fee == 0`.
+`Backtest(weights, prices, fee, initial_cash)` (`_backtest.py`) is the main entry point: it runs `simulate_trade` once and exposes `nav` / `turnover` / `pnl` series plus every metric (`sharpe`, `mdd`, `turnover_ratio`, `margin`, `fitness`, ...) as a `cached_property`; `to_dict()` returns them all. The metric formulas live as private helpers in `_backtest.py` (`_sharpe_ratio(pnl)`, ...), tested directly with hand-built pnl; the only public metrics API is `Backtest`, `simulate_trade` and `rank_ic`. `value_at_risk(alpha)` / `conditional_value_at_risk(alpha)` are methods since they take a parameter. `turnover_ratio` (and so `fitness`) uses a second, zero-fee simulation, run lazily and skipped when `fee == 0`.
 
 ### `ctalearn/preprocess/_split.py`
 
