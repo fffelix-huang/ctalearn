@@ -279,7 +279,9 @@ def sharpe_ratio(pnl: DataFrame) -> float:
 def sortino_ratio(pnl: DataFrame) -> float:
     """
     Calculate the Sortino ratio.
-    Mean(PnL) / Std(PnL < 0) * sqrt(AnnualizeFactor)
+    Mean(PnL) / DownsideDev(PnL) * sqrt(AnnualizeFactor), where
+    DownsideDev = sqrt(mean(min(PnL, 0)^2)) over all bars (Sortino & Price),
+    not only the losing ones.
     """
     pnl = pnl.copy()
     factor = _get_annualize_factor(pnl)
@@ -287,7 +289,7 @@ def sortino_ratio(pnl: DataFrame) -> float:
 
     mean = pnl.select(col.mean()).item()
 
-    downside_std = pnl.select(col.filter(col < 0).pow(2).mean().sqrt()).item()
+    downside_std = pnl.select(col.clip(upper_bound=0.0).pow(2).mean().sqrt()).item()
 
     if downside_std is None or downside_std == 0:
         return 0.0

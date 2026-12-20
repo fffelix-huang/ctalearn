@@ -270,7 +270,17 @@ class TestSortinoRatio:
     def test_basic(self) -> None:
         pnl = create_df({"pnl": [0.01, 0.02, -0.015, -0.008, 0.007]}, freq="1d")
         result = sortino_ratio(pnl)
-        expected = 4.45010788
+        # Downside deviation averages min(r, 0)^2 over ALL bars, not just losers.
+        r = np.array([0.01, 0.02, -0.015, -0.008, 0.007])
+        downside_std = np.sqrt(np.mean(np.minimum(r, 0.0) ** 2))
+        expected = r.mean() / downside_std * np.sqrt(365.0)
+        np.testing.assert_almost_equal(result, expected)
+
+    def test_downside_denominator_is_all_bars(self) -> None:
+        # 1 loser in 4 bars: downside_std = sqrt(0.02^2 / 4) = 0.01, not 0.02.
+        pnl = create_df({"pnl": [0.02, 0.02, 0.02, -0.02]}, freq="1d")
+        result = sortino_ratio(pnl)
+        expected = 0.01 / 0.01 * np.sqrt(365.0)
         np.testing.assert_almost_equal(result, expected)
 
     def test_no_drawdown(self) -> None:
