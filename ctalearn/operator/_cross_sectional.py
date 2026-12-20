@@ -6,7 +6,7 @@ import polars as pl
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.stats import rankdata
 
-from ctalearn.core.dataframe import DataFrame, _return_empty_aligned
+from ctalearn.core.dataframe import DataFrame
 
 
 def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
@@ -339,9 +339,9 @@ def regression_neut(
     for f in neut_factors:
         aligned_target, _ = aligned_target.align(f, how="inner")
 
+    # No timestamps shared with every factor -> nothing to neutralize.
     if len(aligned_target._df) == 0:
-        cols = sorted(list(set(target._df.columns) - {target.time_col}))
-        return _return_empty_aligned(target, target, lambda x, y, z: x, cols, 1)
+        return target._empty()
 
     aligned_neuts: list[DataFrame] = []
     for f in neut_factors:

@@ -563,16 +563,17 @@ class TestRegressionNeut:
         assert len(result._df) == 5
 
     def test_no_time_overlap(self) -> None:
-        # No overlapping timestamps -> the early-out branch at the empty-align path.
-        # NOTE: this currently returns the original target unchanged (see the
-        # `lambda x, y, z: x` in regression_neut, which returns df_self rather than
-        # the empty frame). Asserting the actual behavior; likely a bug to revisit.
+        # No overlapping timestamps -> nothing can be neutralized, so the result is
+        # an empty frame shaped like target, never the un-neutralized target.
         target = _create_df([[1.0, 2.0, 3.0], [2.0, 3.0, 4.0]], name="Y")
         factor = _create_df([[1.0, 2.0, 3.0], [2.0, 3.0, 4.0]], name="X").shift_time(
             timedelta(days=10)
         )
         result = regression_neut(target, [factor])
-        assert_df_equal(result, target)
+        assert len(result._df) == 0
+        assert result.columns == target.columns
+        assert result.time_col == target.time_col
+        assert result.freq == target.freq
 
     def test_no_common_columns_raises(self) -> None:
         target = _create_df([[1.0, 2.0], [3.0, 4.0]], name="Y")
