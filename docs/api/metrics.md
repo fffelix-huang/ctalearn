@@ -2,4 +2,6 @@
 
 ::: ctalearn.metrics._backtest
 
-::: ctalearn.metrics._performance_metrics
+::: ctalearn.metrics._simulate
+
+::: ctalearn.metrics._signal

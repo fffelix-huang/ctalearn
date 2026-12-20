@@ -21,9 +21,9 @@ from ctalearn.metrics._backtest import (
     _value_at_risk,
     _winrate,
 )
-from ctalearn.metrics._performance_metrics import simulate_trade
+from ctalearn.metrics._simulate import simulate_trade
 from ctalearn.testing.dataframe import assert_df_equal
-from tests.metrics.test_performance_metrics import create_df
+from tests.metrics.helpers import create_df
 
 
 class TestPnl:

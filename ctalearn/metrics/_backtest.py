@@ -4,7 +4,7 @@ import numpy as np
 import polars as pl
 
 from ctalearn.core.dataframe import DataFrame
-from ctalearn.metrics._performance_metrics import simulate_trade
+from ctalearn.metrics._simulate import simulate_trade
 
 SECONDS_PER_YEAR = 365 * 24 * 60 * 60
 
