@@ -18,7 +18,7 @@ def assert_df_equal(df1: DataFrame, df2: DataFrame) -> None:
     assert df1.name == df2.name, (
         f"DataFrame name mismatch: '{df1.name}' != '{df2.name}'"
     )
-    # freq drives the dense-grid guarantee and the @auto_align fast path, so a
+    # freq drives the dense-grid guarantee and the arithmetic fast path, so a
     # regression there must fail the comparison instead of slipping through.
     assert df1.time_col == df2.time_col, (
         f"time_col mismatch: '{df1.time_col}' != '{df2.time_col}'"
