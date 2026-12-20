@@ -2,6 +2,12 @@ import numpy as np
 import polars as pl
 
 from ctalearn.core.dataframe import DataFrame
+from ctalearn.operator._utils import (
+    apply,
+    check_df,
+    check_greater_than_zero,
+    value_cols,
+)
 
 
 def trend(df: DataFrame, threshold: float) -> DataFrame:
@@ -14,14 +20,10 @@ def trend(df: DataFrame, threshold: float) -> DataFrame:
     - 0  if x is NaN (Input NaN handling)
     - Hold (Forward Fill) otherwise
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_greater_than_zero(threshold, "threshold")
 
-    if threshold <= 0:
-        raise ValueError(f"threshold must be greater than 0, got {threshold} instead")
-
-    df = df.copy()
-    df.name = f"trend({df.name}, {threshold})"
+    name = f"trend({df.name}, {threshold})"
 
     target = pl.exclude(df.time_col)
 
@@ -32,8 +34,9 @@ def trend(df: DataFrame, threshold: float) -> DataFrame:
     # Priority 4: Otherwise -> Null (which represents "Hold")
     # Finally: Forward Fill to propagate signals during "Hold" periods
 
-    return df.select(
-        pl.col(df.time_col),
+    return apply(
+        df,
+        name,
         pl.when(target.is_null() | target.is_nan())
         .then(0.0)
         .when(target >= threshold)
@@ -65,14 +68,10 @@ def trend_mean_reversion(df: DataFrame, threshold: float) -> DataFrame:
     - 0 if x is NaN
     - Hold (Forward Fill) otherwise
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_greater_than_zero(threshold, "threshold")
 
-    if threshold <= 0:
-        raise ValueError(f"threshold must be greater than 0, got {threshold} instead")
-
-    df = df.copy()
-    df.name = f"trend_mean_reversion({df.name}, {threshold})"
+    name = f"trend_mean_reversion({df.name}, {threshold})"
 
     # Define expressions for clarity
     curr = pl.exclude(df.time_col)
@@ -94,8 +93,9 @@ def trend_mean_reversion(df: DataFrame, threshold: float) -> DataFrame:
     # signals[close_triggers] = 0 where close_triggers = (cross) & (~open)
     # This implies Open Logic has precedence over Close Logic.
 
-    return df.select(
-        pl.col(df.time_col),
+    return apply(
+        df,
+        name,
         pl.when(curr.is_null() | curr.is_nan())
         .then(0.0)  # Input NaN -> 0
         .when(curr >= threshold)
@@ -128,14 +128,10 @@ def trend_fast(df: DataFrame, threshold: float) -> DataFrame:
     - 0 if x is NaN
     - Hold (Forward Fill) otherwise
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_greater_than_zero(threshold, "threshold")
 
-    if threshold <= 0:
-        raise ValueError(f"threshold must be greater than 0, got {threshold} instead")
-
-    df = df.copy()
-    df.name = f"trend_fast({df.name}, {threshold})"
+    name = f"trend_fast({df.name}, {threshold})"
 
     curr = pl.exclude(df.time_col)
     prev = curr.shift(1).fill_null(0.0).fill_nan(0.0)
@@ -143,8 +139,9 @@ def trend_fast(df: DataFrame, threshold: float) -> DataFrame:
         prev <= -threshold
     ) & (curr > -threshold)
 
-    return df.select(
-        pl.col(df.time_col),
+    return apply(
+        df,
+        name,
         pl.when(curr.is_null() | curr.is_nan())
         .then(0.0)
         .when(curr >= threshold)
@@ -182,24 +179,17 @@ def trend_time(df: DataFrame, threshold: float, step: int) -> DataFrame:
     -----
     This is a "pulse"-style signal (duration-limited), not a forward-filled hold-until-close.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_greater_than_zero(threshold, "threshold")
 
-    if threshold <= 0:
-        raise ValueError(f"threshold must be greater than 0, got {threshold} instead")
+    check_greater_than_zero(step, "step")
 
-    if step <= 0:
-        raise ValueError(f"step must be greater than 0, got {step} instead")
+    name = f"trend_time({df.name}, {threshold}, step={step})"
 
-    df = df.copy()
-    df.name = f"trend_time({df.name}, {threshold}, step={step})"
-
-    time_col = df.time_col
-    value_cols = [c for c in df.columns if c != time_col]
     idx = pl.int_range(0, pl.len())
 
     exprs: list[pl.Expr] = []
-    for c in value_cols:
+    for c in value_cols(df):
         x = pl.col(c)
         # NaN/null must not trigger (note: NaN >= threshold is True in Polars)
         valid = x.is_not_null() & x.is_not_nan()
@@ -231,4 +221,4 @@ def trend_time(df: DataFrame, threshold: float, step: int) -> DataFrame:
             .alias(c)
         )
 
-    return df.select(pl.col(time_col), *exprs)
+    return apply(df, name, *exprs)

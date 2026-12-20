@@ -4,7 +4,62 @@ from numba import njit
 from numpy.typing import NDArray
 
 from ctalearn.core.dataframe import DataFrame
-from ctalearn.operator._utils import numba_rolling_std
+from ctalearn.operator._utils import (
+    apply,
+    check_df,
+    check_positive,
+    map_columns,
+    numba_rolling_std,
+)
+
+
+@njit(  # type: ignore[untyped-decorator]
+    cache=True,
+    nogil=True,
+    parallel=False,
+    fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
+)
+def _rolling_rank(
+    arr: NDArray[np.float64], window: int, constant: float
+) -> NDArray[np.float64]:
+    n = len(arr)
+    result = np.full(n, np.nan, dtype=np.float64)
+
+    if n < window:
+        return result
+
+    denom = 1.0 / (window - 1)
+    raw_buffer = np.full(window, np.nan, dtype=np.float64)
+    nan_count = window
+
+    for i in range(n):
+        current_val = arr[i]
+        idx = i % window
+
+        if np.isnan(raw_buffer[idx]):
+            nan_count -= 1
+
+        raw_buffer[idx] = current_val
+
+        if np.isnan(raw_buffer[idx]):
+            nan_count += 1
+
+        if nan_count > 0:
+            continue
+
+        less_count = 0
+        equal_count = 0
+
+        for x in raw_buffer:
+            if x < current_val:
+                less_count += 1
+            elif x == current_val:
+                equal_count += 1
+
+        rank = less_count + (equal_count - 1) * 0.5
+        result[i] = (rank * denom) + constant
+
+    return result
 
 
 def ts_rank(df: DataFrame, window: int, constant: float = 0.0) -> DataFrame:
@@ -35,88 +90,21 @@ def ts_rank(df: DataFrame, window: int, constant: float = 0.0) -> DataFrame:
     ValueError
         If `window` is not a positive integer.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df = df.copy()
-    df.name = f"ts_rank({df.name}, {window}, constant={constant})"
+    name = f"ts_rank({df.name}, {window}, constant={constant})"
 
     # Edge case: window == 1 -> rank of a lone value is the midpoint 0.5.
     # Still honor `constant` and null out NaN/inf, like the window>=2 path.
     if window == 1:
-        return df.select(
-            pl.col(df.time_col),
+        return apply(
+            df,
+            name,
             (pl.exclude(df.time_col) * 0 + 0.5 + constant).fill_nan(None),
         )
 
-    @njit(  # type: ignore[untyped-decorator]
-        cache=True,
-        nogil=True,
-        parallel=False,
-        fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
-    )
-    def _numba_rolling_rank(
-        arr: NDArray[np.float64], window: int, constant: float
-    ) -> NDArray[np.float64]:
-        n = len(arr)
-        result = np.full(n, np.nan, dtype=np.float64)
-
-        if n < window:
-            return result
-
-        denom = 1.0 / (window - 1)
-        raw_buffer = np.full(window, np.nan, dtype=np.float64)
-        nan_count = window
-
-        for i in range(n):
-            current_val = arr[i]
-            idx = i % window
-
-            if np.isnan(raw_buffer[idx]):
-                nan_count -= 1
-
-            raw_buffer[idx] = current_val
-
-            if np.isnan(raw_buffer[idx]):
-                nan_count += 1
-
-            if nan_count > 0:
-                continue
-
-            less_count = 0
-            equal_count = 0
-
-            for x in raw_buffer:
-                if x < current_val:
-                    less_count += 1
-                elif x == current_val:
-                    equal_count += 1
-
-            rank = less_count + (equal_count - 1) * 0.5
-            result[i] = (rank * denom) + constant
-
-        return result
-
-    target_cols = [c for c in df._df.columns if c != df.time_col]
-
-    return df.select(
-        pl.col(df.time_col),
-        *[
-            pl.col(col)
-            .map_batches(
-                lambda s: _numba_rolling_rank(
-                    s.to_numpy().astype(np.float64), window, constant
-                ),
-                return_dtype=pl.Float64,
-            )
-            .fill_nan(None)
-            .alias(col)
-            for col in target_cols
-        ],
-    )
+    return map_columns(df, name, lambda a: _rolling_rank(a, window, constant))
 
 
 def ts_mean(df: DataFrame, window: int) -> DataFrame:
@@ -135,18 +123,12 @@ def ts_mean(df: DataFrame, window: int) -> DataFrame:
     DataFrame
         DataFrame with rolling mean values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_mean({df.name}, {window})"
 
-    df = df.copy()
-    df.name = f"ts_mean({df.name}, {window})"
-
-    return df.select(
-        pl.col(df.time_col), pl.exclude(df.time_col).rolling_mean(window_size=window)
-    )
+    return apply(df, name, pl.exclude(df.time_col).rolling_mean(window_size=window))
 
 
 def ts_median(df: DataFrame, window: int) -> DataFrame:
@@ -166,18 +148,12 @@ def ts_median(df: DataFrame, window: int) -> DataFrame:
         DataFrame with rolling median values. If window is even, return the
         average of the 2 center values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_median({df.name}, {window})"
 
-    df = df.copy()
-    df.name = f"ts_median({df.name}, {window})"
-
-    return df.select(
-        pl.col(df.time_col), pl.exclude(df.time_col).rolling_median(window_size=window)
-    )
+    return apply(df, name, pl.exclude(df.time_col).rolling_median(window_size=window))
 
 
 def ts_std_dev(df: DataFrame, window: int, ddof: int = 0) -> DataFrame:
@@ -198,17 +174,14 @@ def ts_std_dev(df: DataFrame, window: int, ddof: int = 0) -> DataFrame:
     DataFrame
         DataFrame with rolling standard deviation values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_std_dev({df.name}, {window}, ddof={ddof})"
 
-    df = df.copy()
-    df.name = f"ts_std_dev({df.name}, {window}, ddof={ddof})"
-
-    return df.select(
-        pl.col(df.time_col),
+    return apply(
+        df,
+        name,
         pl.exclude(df.time_col).rolling_std(window_size=window, ddof=ddof),
     )
 
@@ -229,14 +202,10 @@ def ts_zscore(df: DataFrame, window: int) -> DataFrame:
     DataFrame
         DataFrame with rolling z-score values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df = df.copy()
-    df.name = f"ts_zscore({df.name}, {window})"
+    name = f"ts_zscore({df.name}, {window})"
 
     target = pl.exclude(df.time_col)
 
@@ -245,7 +214,55 @@ def ts_zscore(df: DataFrame, window: int) -> DataFrame:
         / target.rolling_std(window, ddof=0).fill_null(0)
     ).fill_nan(0)
 
-    return df.select(pl.col(df.time_col), zscore_expr)
+    return apply(df, name, zscore_expr)
+
+
+@njit(  # type: ignore[untyped-decorator]
+    cache=True,
+    nogil=True,
+    parallel=False,
+    fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
+)
+def _robust_zscore(
+    arr: NDArray[np.float64], medians: NDArray[np.float64], window: int
+) -> NDArray[np.float64]:
+    n = len(arr)
+    result = np.full(n, np.nan, dtype=np.float64)
+
+    if n < window:
+        return result
+
+    mad_scale = 1.4826
+    raw_buffer = np.full(window, np.nan, dtype=np.float64)
+    nan_count = window
+
+    for i in range(n):
+        idx = i % window
+
+        if np.isnan(raw_buffer[idx]):
+            nan_count -= 1
+
+        raw_buffer[idx] = arr[i]
+
+        if np.isnan(raw_buffer[idx]):
+            nan_count += 1
+
+        if nan_count > 0:
+            continue
+
+        median = medians[i]
+        if np.isnan(median):
+            continue
+
+        mad = np.median(np.abs(raw_buffer - median))
+
+        adjusted_mad = mad_scale * mad
+        if adjusted_mad > 1e-12:
+            result[i] = (arr[i] - median) / adjusted_mad
+        else:
+            result[i] = 0.0
+
+    return result
 
 
 def ts_robust_zscore(df: DataFrame, window: int) -> DataFrame:
@@ -256,61 +273,10 @@ def ts_robust_zscore(df: DataFrame, window: int) -> DataFrame:
     Constant c = 1.4826.
     Returns 0 if MAD is 0 (constant window).
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df = df.copy()
     final_name = f"ts_robust_zscore({df.name}, {window})"
-
-    @njit(  # type: ignore[untyped-decorator]
-        cache=True,
-        nogil=True,
-        parallel=False,
-        fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
-    )
-    def _numba_robust_zscore(
-        arr: NDArray[np.float64], medians: NDArray[np.float64], window: int
-    ) -> NDArray[np.float64]:
-        n = len(arr)
-        result = np.full(n, np.nan, dtype=np.float64)
-
-        if n < window:
-            return result
-
-        mad_scale = 1.4826
-        raw_buffer = np.full(window, np.nan, dtype=np.float64)
-        nan_count = window
-
-        for i in range(n):
-            idx = i % window
-
-            if np.isnan(raw_buffer[idx]):
-                nan_count -= 1
-
-            raw_buffer[idx] = arr[i]
-
-            if np.isnan(raw_buffer[idx]):
-                nan_count += 1
-
-            if nan_count > 0:
-                continue
-
-            median = medians[i]
-            if np.isnan(median):
-                continue
-
-            mad = np.median(np.abs(raw_buffer - median))
-
-            adjusted_mad = mad_scale * mad
-            if adjusted_mad > 1e-12:
-                result[i] = (arr[i] - median) / adjusted_mad
-            else:
-                result[i] = 0.0
-
-        return result
 
     target_cols = [c for c in df._df.columns if c != df.time_col]
 
@@ -329,7 +295,7 @@ def ts_robust_zscore(df: DataFrame, window: int) -> DataFrame:
                 ]
             )
             .map_batches(
-                lambda s, col=col: _numba_robust_zscore(  # type: ignore[misc]
+                lambda s, col=col: _robust_zscore(  # type: ignore[misc]
                     s.struct.field(col).to_numpy().astype(np.float64),
                     s.struct.field(f"{col}_temp").to_numpy().astype(np.float64),
                     window,
@@ -362,18 +328,12 @@ def ts_sum(df: DataFrame, window: int) -> DataFrame:
     DataFrame
         DataFrame with rolling sum values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_sum({df.name}, {window})"
 
-    df = df.copy()
-    df.name = f"ts_sum({df.name}, {window})"
-
-    return df.select(
-        pl.col(df.time_col), pl.exclude(df.time_col).rolling_sum(window_size=window)
-    )
+    return apply(df, name, pl.exclude(df.time_col).rolling_sum(window_size=window))
 
 
 def ts_min(df: DataFrame, window: int) -> DataFrame:
@@ -392,18 +352,12 @@ def ts_min(df: DataFrame, window: int) -> DataFrame:
     DataFrame
         DataFrame with rolling min values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_min({df.name}, {window})"
 
-    df = df.copy()
-    df.name = f"ts_min({df.name}, {window})"
-
-    return df.select(
-        pl.col(df.time_col), pl.exclude(df.time_col).rolling_min(window_size=window)
-    )
+    return apply(df, name, pl.exclude(df.time_col).rolling_min(window_size=window))
 
 
 def ts_max(df: DataFrame, window: int) -> DataFrame:
@@ -422,18 +376,12 @@ def ts_max(df: DataFrame, window: int) -> DataFrame:
     DataFrame
         DataFrame with rolling max values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    name = f"ts_max({df.name}, {window})"
 
-    df = df.copy()
-    df.name = f"ts_max({df.name}, {window})"
-
-    return df.select(
-        pl.col(df.time_col), pl.exclude(df.time_col).rolling_max(window_size=window)
-    )
+    return apply(df, name, pl.exclude(df.time_col).rolling_max(window_size=window))
 
 
 def ts_scale(df: DataFrame, window: int, constant: float = 0.0) -> DataFrame:
@@ -452,13 +400,9 @@ def ts_scale(df: DataFrame, window: int, constant: float = 0.0) -> DataFrame:
     DataFrame
         DataFrame with rolling max values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df = df.copy()
     final_name = f"ts_scale({df.name}, {window}, constant={constant})"
 
     mins = ts_min(df, window=window)
@@ -487,14 +431,10 @@ def ts_decay_linear(df: DataFrame, window: int, dense: bool = True) -> DataFrame
     DataFrame
         DataFrame with linearly decayed values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(window, "window")
 
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df = df.copy()
-    df.name = f"ts_decay_linear({df.name}, {window}, dense={dense})"
+    name = f"ts_decay_linear({df.name}, {window}, dense={dense})"
 
     weights = [float(w) for w in range(1, window + 1)]
 
@@ -513,7 +453,7 @@ def ts_decay_linear(df: DataFrame, window: int, dense: bool = True) -> DataFrame
 
     target_cols = [c for c in df._df.columns if c != df.time_col]
 
-    return df.select(pl.col(df.time_col), *[_apply_decay(c) for c in target_cols])
+    return apply(df, name, *[_apply_decay(c) for c in target_cols])
 
 
 def ts_delay(df: DataFrame, d: int) -> DataFrame:
@@ -532,16 +472,12 @@ def ts_delay(df: DataFrame, d: int) -> DataFrame:
     DataFrame
         DataFrame with lagged values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(d, "d")
 
-    if d <= 0:
-        raise ValueError(f"`d` must be a positive integer, got {d} instead")
+    name = f"ts_delay({df.name}, {d})"
 
-    df = df.copy()
-    df.name = f"ts_delay({df.name}, {d})"
-
-    return df.select(pl.col(df.time_col), pl.exclude(df.time_col).shift(d))
+    return apply(df, name, pl.exclude(df.time_col).shift(d))
 
 
 def ts_delta(df: DataFrame, d: int) -> DataFrame:
@@ -560,16 +496,12 @@ def ts_delta(df: DataFrame, d: int) -> DataFrame:
     DataFrame
         DataFrame with delta values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
+    check_positive(d, "d")
 
-    if d <= 0:
-        raise ValueError(f"`d` must be a positive integer, got {d} instead")
+    name = f"ts_delta({df.name}, {d})"
 
-    df = df.copy()
-    df.name = f"ts_delta({df.name}, {d})"
-
-    return df.select(pl.col(df.time_col), pl.exclude(df.time_col).diff(d))
+    return apply(df, name, pl.exclude(df.time_col).diff(d))
 
 
 def ts_ffill(df: DataFrame, limit: int | None = None) -> DataFrame:
@@ -588,17 +520,16 @@ def ts_ffill(df: DataFrame, limit: int | None = None) -> DataFrame:
     DataFrame
         Forward-filled DataFrame.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
-    if limit is not None and limit <= 0:
-        raise ValueError(f"`limit` must be a positive integer, got {limit} instead")
+    if limit is not None:
+        check_positive(limit, "limit")
 
-    df = df.copy()
-    df.name = f"ts_ffill({df.name}, limit={limit})"
+    name = f"ts_ffill({df.name}, limit={limit})"
 
-    return df.select(
-        pl.col(df.time_col),
+    return apply(
+        df,
+        name,
         pl.exclude(df.time_col).fill_null(strategy="forward", limit=limit),
     )
 
@@ -625,20 +556,9 @@ def ts_corr(df_a: DataFrame, df_b: DataFrame, window: int) -> DataFrame:
         DataFrame with rolling correlation values for common columns.
         The time column name will follow `df_a.time_col`.
     """
-    if not isinstance(df_a, DataFrame):
-        raise TypeError(
-            f"Type of `df_a` should be DataFrame, got {type(df_a).__name__}"
-        )
-    if not isinstance(df_b, DataFrame):
-        raise TypeError(
-            f"Type of `df_b` should be DataFrame, got {type(df_b).__name__}"
-        )
-
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
-
-    df_a = df_a.copy()
-    df_b = df_b.copy()
+    check_df(df_a, "df_a")
+    check_df(df_b, "df_b")
+    check_positive(window, "window")
 
     time_a = df_a.time_col
     time_b = df_b.time_col
@@ -744,11 +664,8 @@ def ts_hurst_exponent(
     - `lag_start`/`lag_end` follow Python `range(start, end)` semantics (end is exclusive),
       matching the common reference implementation.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
-
-    if window <= 0:
-        raise ValueError(f"`window` must be a positive integer, got {window} instead")
+    check_df(df)
+    check_positive(window, "window")
 
     lag_start, lag_end = int(lag_start), int(lag_end)
     lag_end = min(lag_end, window)
@@ -761,32 +678,13 @@ def ts_hurst_exponent(
     if lag_end - lag_start < 2:
         raise ValueError(f"lag_end - lag_start < 2, all values will be null.")
 
-    df = df.copy()
-    df.name = f"ts_hurst_exponent({df.name}, {window}, {lag_start}, {lag_end})"
+    name = f"ts_hurst_exponent({df.name}, {window}, {lag_start}, {lag_end})"
 
     # OLS slope weights for the fixed regressor log10(lag): slope = weights . y.
     x = np.log10(np.arange(lag_start, lag_end, dtype=np.float64))
     xc = x - x.mean()
     weights = xc / (xc @ xc)
 
-    target_cols = [col for col in df._df.columns if col != df.time_col]
-
-    return df.select(
-        pl.col(df.time_col),
-        *[
-            pl.col(col)
-            .map_batches(
-                lambda s: _hurst_slopes(
-                    s.to_numpy().astype(np.float64),
-                    window,
-                    lag_start,
-                    lag_end,
-                    weights,
-                ),
-                return_dtype=pl.Float64,
-            )
-            .fill_nan(None)
-            .alias(col)
-            for col in target_cols
-        ],
+    return map_columns(
+        df, name, lambda a: _hurst_slopes(a, window, lag_start, lag_end, weights)
     )
