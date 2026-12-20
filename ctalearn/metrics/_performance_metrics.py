@@ -236,29 +236,6 @@ def simulate_trade(
     )
 
 
-def portfolio_weights_to_pnl(
-    weights: DataFrame, prices: DataFrame, fee: float = 0.0006
-) -> DataFrame:
-    """
-    Calculate profit and loss (PnL) of a portfolio based on price changes and weights.
-    Returns a single column DataFrame representing the portfolio's total PnL.
-
-    PnL = (Today_NAV / Yesterday_NAV) - 1
-    """
-    if not isinstance(weights, DataFrame) or not isinstance(prices, DataFrame):
-        raise TypeError("Inputs must be ctalearn DataFrame")
-
-    initial_cash = 100000.0
-    result_df = simulate_trade(weights, prices, fee=fee, initial_cash=initial_cash)
-
-    return result_df.select(
-        pl.col(prices.time_col),
-        ((pl.col("nav") / pl.col("nav").shift(1).fill_null(initial_cash)) - 1.0).alias(
-            "pnl"
-        ),
-    )
-
-
 def sharpe_ratio(pnl: DataFrame) -> float:
     """
     Calculate the Sharpe ratio.
@@ -353,39 +330,6 @@ def calmar_ratio(pnl: DataFrame) -> float:
     if mdd == 0:
         return 0.0
     return ann_ret / mdd
-
-
-def turnover_ratio(weights: DataFrame, prices: DataFrame) -> float:
-    """
-    Calculate average turnover ratio.
-
-    Definition:
-        Daily Turnover Ratio = (Abs(Buy) + Abs(Sell)) / NAV
-        Return Value = Mean(Daily Turnover Ratio)
-    """
-    result_df = simulate_trade(weights, prices, fee=0.0, initial_cash=100000.0)
-
-    ratio_series = (result_df._df["turnover"] / result_df._df["nav"]).fill_nan(0.0)
-
-    mean_val = ratio_series.mean()
-    assert mean_val is None or isinstance(mean_val, (int, float))
-    return float(mean_val) if mean_val is not None else 0.0
-
-
-def margin(weights: DataFrame, prices: DataFrame, fee: float = 0.0006) -> float:
-    """
-    Average gain or loss per dollar traded.
-    Calculated as total nav change (final nav - initial cash, fees included)
-    divided by total dollars traded over the whole period. Returns 0.0 when
-    nothing is traded.
-    """
-    initial_cash = 100000.0
-    result_df = simulate_trade(weights, prices, fee, initial_cash=initial_cash)
-    total_turnover = result_df._df["turnover"].sum()
-    if total_turnover == 0:
-        return 0.0
-    total_pnl = result_df._df["nav"][-1] - initial_cash
-    return float(total_pnl / total_turnover)
 
 
 def value_at_risk(pnl: DataFrame, alpha: float = 0.95) -> float:
@@ -535,14 +479,6 @@ def winrate(pnl: DataFrame) -> float:
     return float(pos / total)
 
 
-def fitness(weights: DataFrame, prices: DataFrame, fee: float = 0.0006) -> float:
-    pnl = portfolio_weights_to_pnl(weights, prices, fee=fee)
-    sr = sharpe_ratio(pnl)
-    ar = annual_return(pnl)
-    turnover = turnover_ratio(weights, prices)
-    return float(sr * np.sqrt(abs(ar) / max(turnover, 0.125)))
-
-
 def rank_ic(signal: DataFrame, price: DataFrame, horizon: int = 1) -> DataFrame:
     """
     Calculates the Rank Information Coefficient (Rank IC) of an alpha signal.
@@ -671,27 +607,3 @@ def rank_ic(signal: DataFrame, price: DataFrame, horizon: int = 1) -> DataFrame:
         freq=price.freq,
         _skip_validate=True,
     )
-
-
-def all_performance_metrics(
-    weights: DataFrame,
-    prices: DataFrame,
-    fee: float = 0.0006,
-) -> dict[str, float]:
-    pnl = portfolio_weights_to_pnl(weights, prices, fee)
-
-    return {
-        "sharpe": sharpe_ratio(pnl),
-        "sortino": sortino_ratio(pnl),
-        "mdd": max_drawdown(pnl),
-        "annual_return": annual_return(pnl),
-        "calmar": calmar_ratio(pnl),
-        "turnover_ratio": turnover_ratio(weights, prices),
-        "sr_mdd_ratio": sr_mdd_ratio(pnl),
-        "longest_drawdown_duration": longest_drawdown_duration(pnl),
-        "winrate": winrate(pnl),
-        "fitness": fitness(weights, prices, fee),
-        "margin": margin(weights, prices, fee),
-        "skewness": skewness(pnl),
-        "kurtosis": kurtosis(pnl, fisher=True),
-    }

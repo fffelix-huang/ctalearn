@@ -8,23 +8,18 @@ import pytest
 from ctalearn.core.dataframe import DataFrame
 from ctalearn.metrics._performance_metrics import (
     SECONDS_PER_YEAR,
-    all_performance_metrics,
     annual_return,
     calmar_ratio,
     conditional_value_at_risk,
-    fitness,
     kurtosis,
     longest_drawdown_duration,
-    margin,
     max_drawdown,
-    portfolio_weights_to_pnl,
     rank_ic,
     sharpe_ratio,
     simulate_trade,
     skewness,
     sortino_ratio,
     sr_mdd_ratio,
-    turnover_ratio,
     value_at_risk,
     winrate,
 )
@@ -210,45 +205,6 @@ class TestSimulateTrade:
         )
 
 
-class TestPortfolioWeightsToPnl:
-    def test_basic_hold(self) -> None:
-        # Scenario: Buy and Hold
-        # Prices: 100 -> 110 (10%) -> 121 (10%)
-        prices = create_df({"asset": [100, 110, 121]}, freq="1d")
-        weights = create_df({"asset": [1.0, 1.0, 1.0]}, freq="1d")
-
-        pnl = portfolio_weights_to_pnl(weights, prices, fee=0.0)
-        expected = create_df({"pnl": [0.0, 0.1, 0.1]})
-
-        assert_df_equal(pnl, expected)
-
-    def test_with_fee_and_trading(self) -> None:
-        prices = create_df({"asset": [100, 110, 110]}, freq="1d")
-        weights = create_df({"asset": [0.5, 1.0, 1.0]}, freq="1d")
-        fee = 0.01
-
-        pnl = portfolio_weights_to_pnl(weights, prices, fee=fee)
-        expected = create_df({"pnl": [-0.005, 0.04472361809, 0.0]})
-
-        assert_df_equal(pnl, expected)
-
-    def test_mixed_frequency(self) -> None:
-        # Weights (2d) vs Prices (1d)
-        prices = create_df({"a": [100.0, 101.0, 102.0, 103.0, 104.0]}, freq="1d")
-        weights = create_df({"a": [1.0, 0.0, 1.0]}, freq="2d")
-
-        pnl = portfolio_weights_to_pnl(weights, prices, fee=0.0)
-        expected = create_df({"pnl": [0.0, 101 / 100 - 1, 102 / 101 - 1, 0.0, 0.0]})
-
-        assert_df_equal(pnl, expected)
-
-    def test_non_dataframe_raises(self) -> None:
-        prices = create_df({"asset": [100, 110]}, freq="1d")
-        not_a_df: Any = [1.0, 1.0]
-        with pytest.raises(TypeError, match="must be ctalearn DataFrame"):
-            portfolio_weights_to_pnl(not_a_df, prices)
-
-
 class TestSharpeRatio:
     def test_constant_pnl(self) -> None:
         # Std is 0 -> Sharpe 0
@@ -326,67 +282,6 @@ class TestCalmarRatio:
     def test_zero_mdd(self) -> None:
         pnl = create_df({"pnl": [0.1, 0.1]}, freq="1d")
         np.testing.assert_almost_equal(calmar_ratio(pnl), 0.0)
-
-
-class TestTurnoverRatio:
-    def test_static_turnover(self) -> None:
-        prices = create_df({"a": [100, 100, 100]}, freq="1d")
-        weights = create_df({"a": [0.5, -0.5, 0.0]}, freq="1d")
-
-        result = turnover_ratio(weights, prices)
-        np.testing.assert_almost_equal(result, (0.5 + 1.0 + 0.5) / 3)
-
-    def test_basic_turnover(self) -> None:
-        prices = create_df({"a": [100, 150, 100]}, freq="1d")
-        weights = create_df({"a": [0.5, 0.0, 0.5]}, freq="1d")
-
-        result = turnover_ratio(weights, prices)
-        np.testing.assert_almost_equal(result, (0.5 + 0.6 + 0.5) / 3)
-
-    def test_multi_asset_turnover(self) -> None:
-        prices = create_df({"a": [100, 100, 100], "b": [100, 150, 100]}, freq="1d")
-        weights = create_df({"a": [0.5, -0.5, 0.0], "b": [0.5, 0.0, 0.5]}, freq="1d")
-
-        day_1 = (0.5 + 0.5) / 1
-        day_2 = (1.125 + 0.75) / 1.25
-        day_3 = (0.625 + 0.625) / 1.25
-
-        result = turnover_ratio(weights, prices)
-        np.testing.assert_almost_equal(result, (day_1 + day_2 + day_3) / 3)
-
-
-class TestMargin:
-    def test_basic(self) -> None:
-        prices = create_df({"asset": [100, 110, 121]}, freq="1d")
-        weights = create_df({"asset": [1.0, 1.0, 1.0]}, freq="1d")
-        result = simulate_trade(weights, prices, fee=0.01, initial_cash=100.0)
-        expected = create_df(
-            {"nav": [99.0, 108.9, 119.79], "turnover": [100.0, 0.0, 0.0]}
-        )
-        assert_df_equal(result, expected)
-
-        # Total nav change / total turnover. margin() runs on 100000 initial
-        # cash; nav scales with it: (1.1979 - 1) * 100000 / 100000.
-        m = margin(weights, prices, fee=0.01)
-        np.testing.assert_almost_equal(m, 0.1979)
-
-    def test_counts_pnl_while_holding(self) -> None:
-        # Buy on day 0, hold, trim on day 5. Gains made while holding (no trade
-        # on the previous bar) must count: 29000 nav gain / 101290 traded.
-        prices = create_df({"asset": [100, 101, 110, 120, 130, 129]}, freq="1d")
-        weights = create_df({"asset": [1.0, 1.0, 1.0, 1.0, 1.0, 0.99]}, freq="1d")
-
-        m = margin(weights, prices, fee=0.0)
-        np.testing.assert_almost_equal(m, 29000.0 / 101290.0)
-
-    def test_no_trades(self) -> None:
-        # Zero weights -> never trade -> total turnover 0. Return 0.0 instead of
-        # dividing by zero.
-        prices = create_df({"asset": [100, 110, 121]}, freq="1d")
-        weights = create_df({"asset": [0.0, 0.0, 0.0]}, freq="1d")
-
-        m = margin(weights, prices, fee=0.01)
-        np.testing.assert_almost_equal(m, 0.0)
 
 
 class TestSrMddRatio:
@@ -728,36 +623,3 @@ class TestKurtosis:
         pnl = create_df({"pnl": [0.01, -0.02, 0.03, -0.01, 0.05]}, freq="1d")
         expected = pnl._df.select(pl.col("pnl").kurtosis(fisher=True)).item()
         np.testing.assert_almost_equal(kurtosis(pnl, fisher=True), expected)
-
-
-class TestFitness:
-    def test_basic(self) -> None:
-        prices = create_df({"asset": [100, 110, 121, 115]}, freq="1d")
-        weights = create_df({"asset": [1.0, 1.0, 1.0, 1.0]}, freq="1d")
-        result = fitness(weights, prices, fee=0.0)
-        assert isinstance(result, float)
-        assert np.isfinite(result)
-
-
-class TestAllPerformanceMetrics:
-    def test_returns_all_metrics(self) -> None:
-        prices = create_df({"asset": [100, 110, 121, 115]}, freq="1d")
-        weights = create_df({"asset": [1.0, 1.0, 1.0, 1.0]}, freq="1d")
-        result = all_performance_metrics(weights, prices, fee=0.0)
-
-        assert set(result) == {
-            "sharpe",
-            "sortino",
-            "mdd",
-            "annual_return",
-            "calmar",
-            "turnover_ratio",
-            "sr_mdd_ratio",
-            "longest_drawdown_duration",
-            "winrate",
-            "fitness",
-            "margin",
-            "skewness",
-            "kurtosis",
-        }
-        assert all(isinstance(v, float) for v in result.values())
