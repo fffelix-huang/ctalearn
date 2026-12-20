@@ -7,6 +7,7 @@ from numpy.lib.stride_tricks import sliding_window_view
 from scipy.stats import rankdata
 
 from ctalearn.core.dataframe import DataFrame
+from ctalearn.operator._utils import check_df, from_numpy, value_cols
 
 
 def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
@@ -30,11 +31,10 @@ def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
         DataFrame with the same column structure as input, where each column
         contains the row-wise mean value (broadcast to all columns).
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
-    df = df.copy()
-    asset_cols = [c for c in df._df.columns if c != df.time_col]
+    name = f"cs_mean({df.name}, ignore_nan={ignore_nan})"
+    asset_cols = value_cols(df)
 
     # Convert to Float64 and map NaN -> Null so Polars horizontal
     # aggregations can treat them consistently.
@@ -45,13 +45,7 @@ def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
     )
 
     if not asset_cols:
-        return DataFrame(
-            base.select(pl.col(df.time_col)),
-            df.time_col,
-            df.freq,
-            f"cs_mean({df.name}, ignore_nan={ignore_nan})",
-            _skip_validate=True,
-        )
+        return df._derive(base.select(pl.col(df.time_col)), name)
 
     if ignore_nan:
         mean_val = pl.mean_horizontal(asset_cols)
@@ -64,13 +58,7 @@ def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
 
     # Broadcast mean to all original columns
     out_pl = base.select(pl.col(df.time_col), *[mean_val.alias(c) for c in asset_cols])
-    return DataFrame(
-        out_pl,
-        df.time_col,
-        df.freq,
-        f"cs_mean({df.name}, ignore_nan={ignore_nan})",
-        _skip_validate=True,
-    )
+    return df._derive(out_pl, name)
 
 
 def cs_rank(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
@@ -98,12 +86,10 @@ def cs_rank(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
     TypeError
         If `df` is not a DataFrame.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
-    df = df.copy()
-    target_cols = [c for c in df.columns if c != df.time_col]
-    x = df.select(target_cols).cast(pl.Float64).to_numpy()
+    target_cols = value_cols(df)
+    x = df._df.select(target_cols).cast(pl.Float64).to_numpy()
 
     _, num_factors = x.shape
 
@@ -128,13 +114,8 @@ def cs_rank(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
             nan_mask = np.isnan(x).any(axis=1, keepdims=True)
             result = np.where(nan_mask, np.nan, result)
 
-    res_pl = pl.DataFrame(result, schema=target_cols)
-    final_pl = pl.concat(
-        [df._df.select(df.time_col), res_pl], how="horizontal"
-    ).fill_nan(None)
-
-    return DataFrame(
-        final_pl, df.time_col, df.freq, f"cs_rank({df.name}, ignore_nan={ignore_nan})"
+    return from_numpy(
+        df, result, target_cols, f"cs_rank({df.name}, ignore_nan={ignore_nan})"
     )
 
 
@@ -158,12 +139,10 @@ def cs_zscore(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
     DataFrame
         DataFrame with z-score normalized values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
-    df = df.copy()
-    target_cols = [c for c in df.columns if c != df.time_col]
-    x = df.select(target_cols).cast(pl.Float64).to_numpy()
+    target_cols = value_cols(df)
+    x = df._df.select(target_cols).cast(pl.Float64).to_numpy()
 
     if ignore_nan:
         with warnings.catch_warnings():
@@ -185,13 +164,8 @@ def cs_zscore(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
         nan_mask = np.isnan(x).any(axis=1, keepdims=True)
         result = np.where(nan_mask, np.nan, result)
 
-    res_pl = pl.DataFrame(result, schema=target_cols)
-    final_pl = pl.concat(
-        [df._df.select(df.time_col), res_pl], how="horizontal"
-    ).fill_nan(None)
-
-    return DataFrame(
-        final_pl, df.time_col, df.freq, f"cs_zscore({df.name}, ignore_nan={ignore_nan})"
+    return from_numpy(
+        df, result, target_cols, f"cs_zscore({df.name}, ignore_nan={ignore_nan})"
     )
 
 
@@ -217,12 +191,10 @@ def cs_winsorize(df: DataFrame, std: float, ignore_nan: bool = True) -> DataFram
     DataFrame
         DataFrame with winsorized values.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
-    df = df.copy()
-    target_cols = [c for c in df.columns if c != df.time_col]
-    x = df.select(target_cols).cast(pl.Float64).to_numpy()
+    target_cols = value_cols(df)
+    x = df._df.select(target_cols).cast(pl.Float64).to_numpy()
 
     if ignore_nan:
         with warnings.catch_warnings():
@@ -243,15 +215,10 @@ def cs_winsorize(df: DataFrame, std: float, ignore_nan: bool = True) -> DataFram
         nan_mask = np.isnan(x).any(axis=1, keepdims=True)
         result = np.where(nan_mask, np.nan, result)
 
-    res_pl = pl.DataFrame(result, schema=target_cols)
-    final_pl = pl.concat(
-        [df._df.select(df.time_col), res_pl], how="horizontal"
-    ).fill_nan(None)
-
-    return DataFrame(
-        final_pl,
-        df.time_col,
-        df.freq,
+    return from_numpy(
+        df,
+        result,
+        target_cols,
         f"cs_winsorize({df.name}, std={std}, ignore_nan={ignore_nan})",
     )
 
@@ -275,14 +242,8 @@ def vector_neut(x: DataFrame, y: DataFrame) -> DataFrame:
     DataFrame
         DataFrame with neutralized values.
     """
-    if not isinstance(x, DataFrame):
-        raise TypeError(f"Type of `x` should be DataFrame, got {type(x).__name__}")
-
-    if not isinstance(y, DataFrame):
-        raise TypeError(f"Type of `y` should be DataFrame, got {type(y).__name__}")
-
-    x = x.copy()
-    y = y.copy()
+    check_df(x, "x")
+    check_df(y, "y")
 
     x, y = x.align(y, how="inner")
 
@@ -461,13 +422,10 @@ def process_alpha_weights(
         For each row, the absolute sum of non-zero weights is scaled to 1.0.
         All input NaN values are set to 0.0, indicating no capital allocation.
     """
-    if not isinstance(alpha_signals, DataFrame):
-        raise TypeError(
-            f"Type of `df` should be DataFrame, got {type(alpha_signals).__name__}"
-        )
+    check_df(alpha_signals)
 
     df = alpha_signals._df
-    asset_cols = [col for col in df.columns if col != alpha_signals.time_col]
+    asset_cols = value_cols(alpha_signals)
     asset_exprs = pl.col(asset_cols)
 
     # 1. Neutralization
@@ -533,8 +491,7 @@ def cs_pca(
         If `window` <= 1, `n_components` <= 0, `n_components` > number of features,
         or `output` is not a valid option.
     """
-    if not isinstance(df, DataFrame):
-        raise TypeError(f"Type of `df` should be DataFrame, got {type(df).__name__}")
+    check_df(df)
 
     if window <= 1:
         raise ValueError(f"`window` must be an integer > 1, got {window}")
@@ -547,8 +504,7 @@ def cs_pca(
         raise ValueError(f"`output` must be one of {valid_outputs}, got '{output}'")
 
     # 1. Prepare data
-    df_copy = df.copy()
-    target_cols = [c for c in df_copy.columns if c != df_copy.time_col]
+    target_cols = value_cols(df)
     num_features = len(target_cols)
 
     if n_components > num_features:
@@ -557,44 +513,25 @@ def cs_pca(
         )
 
     # To Numpy matrix
-    X = df_copy.select(target_cols).cast(pl.Float64).to_numpy()
+    X = df._df.select(target_cols).cast(pl.Float64).to_numpy()
     n_rows, n_cols = X.shape
 
     def _build_result_dataframes(
         result_data_list: list[np.ndarray],
-        target_cols: list[str],
-        time_df: pl.DataFrame,
-        time_col: str,
-        freq: int | None,
-        df_name: str,
-        output_type: str,
     ) -> "DataFrame | tuple[DataFrame, ...]":
-        """Build result DataFrames from computed data arrays."""
-        result_dfs = []
-        for pc_idx, data in enumerate(result_data_list):
-            res_pl = pl.DataFrame(data, schema=target_cols)
-            final_pl = pl.concat([time_df, res_pl], how="horizontal").fill_nan(None)
-            pc_name = f"cs_pca({df_name}, {window}, {n_components}, output='{output_type}')_PC{pc_idx + 1}"
-            result_dfs.append(
-                DataFrame(final_pl, time_col, freq, pc_name, _skip_validate=True)
-            )
-        if len(result_dfs) == 1:
-            return result_dfs[0]
-        return tuple(result_dfs)
+        """One DataFrame per component; a lone component is returned bare."""
+        prefix = f"cs_pca({df.name}, {window}, {n_components}, output='{output}')"
+        result_dfs = tuple(
+            from_numpy(df, data, target_cols, f"{prefix}_PC{i + 1}", validate=False)
+            for i, data in enumerate(result_data_list)
+        )
+        return result_dfs[0] if len(result_dfs) == 1 else result_dfs
 
     # Not enough rows, only pad result with nan
     if n_rows < window:
         nan_data = np.full((n_rows, num_features), np.nan)
         result_data_list = [nan_data for _ in range(n_components)]
-        return _build_result_dataframes(
-            result_data_list,
-            target_cols,
-            df._df.select(df.time_col),
-            df.time_col,
-            df.freq,
-            df.name,
-            output,
-        )
+        return _build_result_dataframes(result_data_list)
 
     # 2. Sliding window
     X_windows = sliding_window_view(X, window_shape=(window, n_cols)).reshape(
@@ -669,12 +606,4 @@ def cs_pca(
             padded = np.vstack([np.full((pad_len, num_features), np.nan), broadcasted])
             result_data_list.append(padded)
 
-    return _build_result_dataframes(
-        result_data_list,
-        target_cols,
-        df._df.select(df.time_col),
-        df.time_col,
-        df.freq,
-        df.name,
-        output,
-    )
+    return _build_result_dataframes(result_data_list)
