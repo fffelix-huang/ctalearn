@@ -36,7 +36,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Pin Python: unpinned, the runner's newest Python (e.g. 3.15) is used,
+      # which numba does not support, so `uv sync` fails to build it.
       - uses: actions/setup-python@v3
+        with:
+          python-version: "3.13"
       # The local mypy hook runs `uv run mypy`, so uv and the synced project
       # environment must be available in this job too.
       - name: Install uv
@@ -44,6 +48,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
+          python-version: "3.13"
       - name: Install dependencies
         run: uv sync --frozen
       - uses: pre-commit/action@v3.0.1
