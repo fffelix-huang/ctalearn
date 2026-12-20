@@ -5,7 +5,7 @@ import polars as pl
 from numba import njit
 
 from ctalearn.core.dataframe import DataFrame
-from ctalearn.operator._time_series import ts_delay, ts_delta, ts_ffill
+from ctalearn.operator._time_series import ts_delay
 
 SECONDS_PER_YEAR = 365 * 24 * 60 * 60
 
@@ -369,20 +369,17 @@ def turnover_ratio(weights: DataFrame, prices: DataFrame) -> float:
 def margin(weights: DataFrame, prices: DataFrame, fee: float = 0.0006) -> float:
     """
     Average gain or loss per dollar traded.
-    Calculated as PnL divided by total dollars traded in a given time period.
+    Calculated as total nav change (final nav - initial cash, fees included)
+    divided by total dollars traded over the whole period. Returns 0.0 when
+    nothing is traded.
     """
-    result_df = simulate_trade(weights, prices, fee, initial_cash=100000.0)
-    pnl = ts_delta(result_df, 1)
-    turnover = ts_delay(result_df, 1)
-    margin = pnl.rename({"nav": "margin"}) / turnover.rename({"turnover": "margin"})
-    margin = margin.filter(
-        ~pl.col("margin").is_null()
-        & ~pl.col("margin").is_nan()
-        & ~pl.col("margin").is_infinite()
-    )
-    mean_val = margin._df["margin"].mean()
-    assert mean_val is None or isinstance(mean_val, (int, float))
-    return float(mean_val) if mean_val is not None else 0.0
+    initial_cash = 100000.0
+    result_df = simulate_trade(weights, prices, fee, initial_cash=initial_cash)
+    total_turnover = result_df._df["turnover"].sum()
+    if total_turnover == 0:
+        return 0.0
+    total_pnl = result_df._df["nav"][-1] - initial_cash
+    return float(total_pnl / total_turnover)
 
 
 def value_at_risk(pnl: DataFrame, alpha: float = 0.95) -> float:

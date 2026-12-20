@@ -365,13 +365,23 @@ class TestMargin:
         )
         assert_df_equal(result, expected)
 
+        # Total nav change / total turnover. margin() runs on 100000 initial
+        # cash; nav scales with it: (1.1979 - 1) * 100000 / 100000.
         m = margin(weights, prices, fee=0.01)
-        np.testing.assert_almost_equal(m, 0.099)
+        np.testing.assert_almost_equal(m, 0.1979)
+
+    def test_counts_pnl_while_holding(self) -> None:
+        # Buy on day 0, hold, trim on day 5. Gains made while holding (no trade
+        # on the previous bar) must count: 29000 nav gain / 101290 traded.
+        prices = create_df({"asset": [100, 101, 110, 120, 130, 129]}, freq="1d")
+        weights = create_df({"asset": [1.0, 1.0, 1.0, 1.0, 1.0, 0.99]}, freq="1d")
+
+        m = margin(weights, prices, fee=0.0)
+        np.testing.assert_almost_equal(m, 29000.0 / 101290.0)
 
     def test_no_trades(self) -> None:
-        # Zero weights -> never trade -> turnover 0, nav flat -> margin = 0/0 = NaN
-        # every row. The filter drops all rows, so mean() is None. Should be 0.0,
-        # not a TypeError from float(None).
+        # Zero weights -> never trade -> total turnover 0. Return 0.0 instead of
+        # dividing by zero.
         prices = create_df({"asset": [100, 110, 121]}, freq="1d")
         weights = create_df({"asset": [0.0, 0.0, 0.0]}, freq="1d")
 
