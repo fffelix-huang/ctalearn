@@ -95,6 +95,20 @@ uv run ruff format                 # format
 uv run pre-commit run --all-files  # all hooks
 ```
 
+### Releasing
+
+Minor for new features or changed results, patch for compatible fixes only.
+Tag before publishing: a PyPI version can never be re-uploaded.
+
+```bash
+uv version --bump minor                  # or patch; updates pyproject.toml + uv.lock
+git commit -am "release: X.Y.Z"
+git tag -a vX.Y.Z -m "release: X.Y.Z"
+git push origin master vX.Y.Z            # wait for CI to pass
+rm -rf dist && uv build --no-sources     # build from a clean tree
+uv publish                               # token via UV_PUBLISH_TOKEN or --token
+```
+
 ## License
 
 [MIT](LICENSE)
