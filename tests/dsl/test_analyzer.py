@@ -10,7 +10,6 @@ from ctalearn.dsl import (
     parser,
 )
 from ctalearn.dsl.exceptions import DslTypeError
-from tests.dsl.fixtures import schema_env
 
 
 class TestAnalyzer:

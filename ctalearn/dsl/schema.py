@@ -57,7 +57,7 @@ def match_signature(params: list[Arg], actual: list[DslType]) -> bool:
     required = sum(1 for p in params if p.required)
     if not (required <= len(actual) <= len(params)):
         return False
-    for a, p in zip(actual, params):
+    for a, p in zip(actual, params, strict=False):
         if a == p.type:
             continue
         if p.type == DslType.FLOAT and a == DslType.INT:

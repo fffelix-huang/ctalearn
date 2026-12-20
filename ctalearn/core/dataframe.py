@@ -2,7 +2,7 @@ import math
 import operator
 from collections.abc import Callable
 from datetime import timedelta
-from functools import reduce, wraps
+from functools import reduce
 from typing import Any
 
 import polars as pl

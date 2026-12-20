@@ -195,7 +195,9 @@ class TestRankIC:
         avg_x = sum(x_ranks) / n
         avg_y = sum(y_ranks) / n
 
-        numerator = sum((xi - avg_x) * (yi - avg_y) for xi, yi in zip(x_ranks, y_ranks))
+        numerator = sum(
+            (xi - avg_x) * (yi - avg_y) for xi, yi in zip(x_ranks, y_ranks, strict=True)
+        )
         denom_x = sum((xi - avg_x) ** 2 for xi in x_ranks)
         denom_y = sum((yi - avg_y) ** 2 for yi in y_ranks)
 

@@ -1,4 +1,5 @@
 import pytest
+from lark.exceptions import UnexpectedInput
 
 from ctalearn.dsl import (
     parser,
@@ -11,13 +12,13 @@ class TestParser:
     def test_missing_semicolon(self) -> None:
         """Ensure the parser raises an error if a statement lacks a semicolon."""
         code = "a = close \n return a;"
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse(code)
 
     def test_missing_return(self) -> None:
         """Ensure the parser raises an error if the script lacks a return statement."""
         code = "a = close;"
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse(code)
 
     def test_empty_expression(self) -> None:
@@ -41,7 +42,7 @@ class TestParser:
             return close;
         """
         # Lark will raise an UnexpectedToken or UnexpectedCharacters exception.
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse(code)
 
     def test_decimal_numbers(self) -> None:
@@ -52,9 +53,9 @@ class TestParser:
 
     def test_scientific_notation_rejected(self) -> None:
         """Exponent literals are not supported; reject them at parse time."""
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse("return close * 1e5;")
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse("return close * 1e-8;")
 
     def test_string_literals(self) -> None:
@@ -63,9 +64,9 @@ class TestParser:
 
     def test_string_invalid_forms_rejected(self) -> None:
         """Single-quoted, multi-line, and unterminated strings are syntax errors."""
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse("return f(close, 'xyz');")
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse('return f(close, "a\nb");')
-        with pytest.raises(Exception):
+        with pytest.raises(UnexpectedInput):
             parser.parse('return f(close, "xyz);')

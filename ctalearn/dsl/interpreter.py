@@ -85,7 +85,7 @@ class ExecutionTransformer(Transformer[Any, Any]):
         try:
             data = self.data_loaders[var_name]()
         except Exception as e:
-            raise DslRuntimeError(f"Failed to fetch '{var_name}': {e}")
+            raise DslRuntimeError(f"Failed to fetch '{var_name}': {e}") from e
 
         if data is None:
             raise DslRuntimeError(f"'{var_name}' is None after fetching.")
@@ -152,7 +152,9 @@ class ExecutionTransformer(Transformer[Any, Any]):
         try:
             return fn(*args)
         except Exception as e:
-            raise DslRuntimeError(f"Failed to execution function '{func_name}': {e}")
+            raise DslRuntimeError(
+                f"Failed to execution function '{func_name}': {e}"
+            ) from e
 
     def statement(self, var_name_token: Token, expr_result: Any) -> None:
         """Store the result of an assignment expression into the local cache."""

@@ -13,7 +13,6 @@ from ctalearn.dsl import (
     parser,
 )
 from ctalearn.dsl.exceptions import DslRuntimeError
-from tests.dsl.fixtures import runtime_env
 
 
 def _make_df(values: list[float]) -> DataFrame:

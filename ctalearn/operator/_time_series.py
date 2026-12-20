@@ -676,7 +676,7 @@ def ts_hurst_exponent(
             f"got ({lag_start}, {lag_end})"
         )
     if lag_end - lag_start < 2:
-        raise ValueError(f"lag_end - lag_start < 2, all values will be null.")
+        raise ValueError("lag_end - lag_start < 2, all values will be null.")
 
     name = f"ts_hurst_exponent({df.name}, {window}, {lag_start}, {lag_end})"
 

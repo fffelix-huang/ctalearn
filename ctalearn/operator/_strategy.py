@@ -1,4 +1,3 @@
-import numpy as np
 import polars as pl
 
 from ctalearn.core.dataframe import DataFrame

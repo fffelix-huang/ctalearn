@@ -497,7 +497,7 @@ def cs_pca(
         raise ValueError(f"`window` must be an integer > 1, got {window}")
 
     if n_components <= 0:
-        raise ValueError(f"`n_components` must be a positive integer")
+        raise ValueError("`n_components` must be a positive integer")
 
     valid_outputs = ("scores", "loadings", "explained_variance")
     if output not in valid_outputs:

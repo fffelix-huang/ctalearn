@@ -29,7 +29,7 @@ def _create_df(data: Any, name: str = "df") -> DataFrame:
 
     rows = len(data)
     cols = len(data[0])
-    col_data = list(map(list, zip(*data)))
+    col_data = list(map(list, zip(*data, strict=True)))
     data_dict = {f"c{i}": col_data[i] for i in range(cols)}
 
     pl_df = pl.DataFrame(data_dict).with_columns(pl.exclude("ts").cast(pl.Float64))
