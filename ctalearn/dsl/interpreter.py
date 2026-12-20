@@ -153,7 +153,7 @@ class ExecutionTransformer(Transformer[Any, Any]):
             return fn(*args)
         except Exception as e:
             raise DslRuntimeError(
-                f"Failed to execution function '{func_name}': {e}"
+                f"Failed to execute function '{func_name}': {e}"
             ) from e
 
     def statement(self, var_name_token: Token, expr_result: Any) -> None:

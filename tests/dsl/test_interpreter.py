@@ -238,7 +238,7 @@ class TestInterpreter:
             interpreter.transform(parser.parse("return cs_rank(close);"))
 
         assert isinstance(exc_info.value.orig_exc, DslRuntimeError)
-        assert "Failed to execution function 'cs_rank'" in str(exc_info.value.orig_exc)
+        assert "Failed to execute function 'cs_rank'" in str(exc_info.value.orig_exc)
 
     def test_string_args_passed_unquoted(self) -> None:
         """Functions receive string literals/variables as `str`, quotes stripped."""
