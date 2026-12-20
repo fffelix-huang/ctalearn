@@ -8,6 +8,134 @@ from ctalearn.core.dataframe import DataFrame
 from ctalearn.operator._time_series import ts_delay
 
 
+@njit(  # type: ignore[untyped-decorator]
+    cache=True,
+    nogil=True,
+    parallel=False,
+    fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
+)
+def _numba_simulate_trade(
+    price_times: np.ndarray,
+    price_values: np.ndarray,
+    weight_times: np.ndarray,
+    weight_values: np.ndarray,
+    fee: float,
+    initial_cash: float,
+    min_trade_amount: float = 0.01,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Simulate trade with continuous rebalancing.
+
+    Even if the target weights do not change, the portfolio is rebalanced
+    at every price timestamp to match the target weights (because price movements
+    change the actual portfolio weights).
+    """
+
+    n_prices = len(price_times)
+    n_weights = len(weight_times)
+    n_assets = price_values.shape[1]
+
+    nav_output = np.zeros(n_prices, dtype=np.float64)
+    turnover_output = np.zeros(n_prices, dtype=np.float64)
+
+    cash = initial_cash
+    shares = np.zeros(n_assets, dtype=np.float64)
+    current_target_weights = np.zeros(n_assets, dtype=np.float64)
+    # Last valid price per asset: a held asset with a missing price is
+    # marked here instead of at 0, so the gap doesn't fake a NAV drop.
+    last_prices = np.full(n_assets, np.nan, dtype=np.float64)
+
+    w_ptr = 0
+    # Flag to check if we have received the first weight signal
+    has_received_first_weight = False
+
+    for p_idx in range(n_prices):
+        t_p = price_times[p_idx]
+        current_prices = price_values[p_idx]
+        for i in range(n_assets):
+            if not np.isnan(current_prices[i]):
+                last_prices[i] = current_prices[i]
+
+        # 1. Update target weights if new signal exists
+        # If multiple weight signals occur before the current price timestamp,
+        # we iterate through them and only keep the last one (Last Write Wins).
+        while w_ptr < n_weights and weight_times[w_ptr] <= t_p:
+            current_target_weights = weight_values[w_ptr]
+            w_ptr += 1
+            has_received_first_weight = True
+
+        # Fill nan weights with 0
+        current_target_weights[np.isnan(current_target_weights)] = 0.0
+
+        # 2. Calculate Pre-Trade NAV (Mark to Market)
+        current_invest_value = 0.0
+        for i in range(n_assets):
+            if not np.isnan(last_prices[i]):
+                current_invest_value += shares[i] * last_prices[i]
+
+        equity_pre_trade = cash + current_invest_value
+
+        # 3. Execute trades (Continuous Rebalance)
+        # Once the first weight is received, we check and rebalance at every timestamp.
+        total_traded_value_at_t = 0.0
+
+        if has_received_first_weight:
+            new_shares = np.copy(shares)
+
+            for i in range(n_assets):
+                price = current_prices[i]
+
+                if np.isnan(price) or price <= 0:
+                    continue
+
+                # Crucial Step:
+                # Even if current_target_weights haven't changed, price changes cause
+                # equity_pre_trade to change, altering target_val.
+                # Thus, diff != 0, triggering a rebalance.
+                target_val = equity_pre_trade * current_target_weights[i]
+                current_val = shares[i] * price
+                diff = target_val - current_val
+
+                # Calculate trading volume (Buy + Sell)
+                if abs(diff) >= min_trade_amount:
+                    total_traded_value_at_t += abs(diff)
+
+                    if diff > 0:
+                        # Buy: Fee is deducted internally (from the cash used to buy)
+                        trade_amt = diff
+                        fee_amt = trade_amt * fee
+                        net_buy_val = trade_amt - fee_amt
+
+                        cash -= trade_amt
+                        new_shares[i] += net_buy_val / price
+
+                    elif diff < 0:
+                        # Sell: Fee is deducted externally (from the cash received)
+                        sell_val = abs(diff)
+                        fee_amt = sell_val * fee
+                        net_cash_in = sell_val - fee_amt
+
+                        new_shares[i] -= sell_val / price
+                        cash += net_cash_in
+
+            shares = new_shares
+            # Note: We do NOT set has_received_first_weight = False.
+            # We continue to rebalance in the next loop.
+
+        # 4. Calculate Post-Trade NAV
+        final_invest_value = 0.0
+        for i in range(n_assets):
+            if not np.isnan(last_prices[i]):
+                final_invest_value += shares[i] * last_prices[i]
+
+        final_nav = cash + final_invest_value
+
+        nav_output[p_idx] = final_nav
+        turnover_output[p_idx] = total_traded_value_at_t
+
+    return nav_output, turnover_output
+
+
 def simulate_trade(
     weights: DataFrame, prices: DataFrame, fee: float, initial_cash: float
 ) -> DataFrame:
@@ -83,133 +211,6 @@ def simulate_trade(
     weight_times = w_df[w_time_col].cast(pl.Int64).to_numpy()
     price_values = p_df.select(asset_cols).to_numpy().astype(np.float64)
     weight_values = w_df.select(asset_cols).to_numpy().astype(np.float64)
-
-    @njit(  # type: ignore[untyped-decorator]
-        cache=True,
-        nogil=True,
-        parallel=False,
-        fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
-    )
-    def _numba_simulate_trade(
-        price_times: np.ndarray,
-        price_values: np.ndarray,
-        weight_times: np.ndarray,
-        weight_values: np.ndarray,
-        fee: float,
-        initial_cash: float,
-        min_trade_amount: float = 0.01,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Simulate trade with continuous rebalancing.
-
-        Even if the target weights do not change, the portfolio is rebalanced
-        at every price timestamp to match the target weights (because price movements
-        change the actual portfolio weights).
-        """
-
-        n_prices = len(price_times)
-        n_weights = len(weight_times)
-        n_assets = price_values.shape[1]
-
-        nav_output = np.zeros(n_prices, dtype=np.float64)
-        turnover_output = np.zeros(n_prices, dtype=np.float64)
-
-        cash = initial_cash
-        shares = np.zeros(n_assets, dtype=np.float64)
-        current_target_weights = np.zeros(n_assets, dtype=np.float64)
-        # Last valid price per asset: a held asset with a missing price is
-        # marked here instead of at 0, so the gap doesn't fake a NAV drop.
-        last_prices = np.full(n_assets, np.nan, dtype=np.float64)
-
-        w_ptr = 0
-        # Flag to check if we have received the first weight signal
-        has_received_first_weight = False
-
-        for p_idx in range(n_prices):
-            t_p = price_times[p_idx]
-            current_prices = price_values[p_idx]
-            for i in range(n_assets):
-                if not np.isnan(current_prices[i]):
-                    last_prices[i] = current_prices[i]
-
-            # 1. Update target weights if new signal exists
-            # If multiple weight signals occur before the current price timestamp,
-            # we iterate through them and only keep the last one (Last Write Wins).
-            while w_ptr < n_weights and weight_times[w_ptr] <= t_p:
-                current_target_weights = weight_values[w_ptr]
-                w_ptr += 1
-                has_received_first_weight = True
-
-            # Fill nan weights with 0
-            current_target_weights[np.isnan(current_target_weights)] = 0.0
-
-            # 2. Calculate Pre-Trade NAV (Mark to Market)
-            current_invest_value = 0.0
-            for i in range(n_assets):
-                if not np.isnan(last_prices[i]):
-                    current_invest_value += shares[i] * last_prices[i]
-
-            equity_pre_trade = cash + current_invest_value
-
-            # 3. Execute trades (Continuous Rebalance)
-            # Once the first weight is received, we check and rebalance at every timestamp.
-            total_traded_value_at_t = 0.0
-
-            if has_received_first_weight:
-                new_shares = np.copy(shares)
-
-                for i in range(n_assets):
-                    price = current_prices[i]
-
-                    if np.isnan(price) or price <= 0:
-                        continue
-
-                    # Crucial Step:
-                    # Even if current_target_weights haven't changed, price changes cause
-                    # equity_pre_trade to change, altering target_val.
-                    # Thus, diff != 0, triggering a rebalance.
-                    target_val = equity_pre_trade * current_target_weights[i]
-                    current_val = shares[i] * price
-                    diff = target_val - current_val
-
-                    # Calculate trading volume (Buy + Sell)
-                    if abs(diff) >= min_trade_amount:
-                        total_traded_value_at_t += abs(diff)
-
-                        if diff > 0:
-                            # Buy: Fee is deducted internally (from the cash used to buy)
-                            trade_amt = diff
-                            fee_amt = trade_amt * fee
-                            net_buy_val = trade_amt - fee_amt
-
-                            cash -= trade_amt
-                            new_shares[i] += net_buy_val / price
-
-                        elif diff < 0:
-                            # Sell: Fee is deducted externally (from the cash received)
-                            sell_val = abs(diff)
-                            fee_amt = sell_val * fee
-                            net_cash_in = sell_val - fee_amt
-
-                            new_shares[i] -= sell_val / price
-                            cash += net_cash_in
-
-                shares = new_shares
-                # Note: We do NOT set has_received_first_weight = False.
-                # We continue to rebalance in the next loop.
-
-            # 4. Calculate Post-Trade NAV
-            final_invest_value = 0.0
-            for i in range(n_assets):
-                if not np.isnan(last_prices[i]):
-                    final_invest_value += shares[i] * last_prices[i]
-
-            final_nav = cash + final_invest_value
-
-            nav_output[p_idx] = final_nav
-            turnover_output[p_idx] = total_traded_value_at_t
-
-        return nav_output, turnover_output
 
     nav, turnover = _numba_simulate_trade(
         price_times, price_values, weight_times, weight_values, fee, initial_cash
