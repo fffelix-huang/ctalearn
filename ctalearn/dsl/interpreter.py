@@ -109,6 +109,10 @@ class ExecutionTransformer(Transformer[Any, Any]):
         """Execute a division operation."""
         return operator.truediv(left, right)
 
+    def floordiv(self, left: Any, right: Any) -> Any:
+        """Execute a floor division operation."""
+        return operator.floordiv(left, right)
+
     def neg(self, val: Any) -> Any:
         """Execute a negation operation."""
         return operator.neg(val)

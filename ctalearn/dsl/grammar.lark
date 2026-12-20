@@ -11,6 +11,7 @@ return_stmt: "return" expr ";"
 ?term: factor
      | term "*" factor -> mul
      | term "/" factor -> div
+     | term "//" factor -> floordiv
 
 ?factor: NUMBER        -> number
        | STRING        -> string

@@ -24,7 +24,7 @@ class TestAnalyzer:
         checker = TypeCheckTransformer(factor_schema, func_schema)
 
         code = """
-            vol = ts_zscore(close, 40 / 2);
+            vol = ts_zscore(close, 40 // 2);
             signal = vol * -1 + 4 / 2;
             return cs_rank(signal);
         """
@@ -127,6 +127,47 @@ class TestAnalyzer:
             return cs_rank(close);
         """
         assert checker.transform(parser.parse(code)) == DslType.DATAFRAME
+
+    def test_true_division_is_float(
+        self, schema_env: tuple[dict[str, DslType], dict[str, list[dict[str, Any]]]]
+    ) -> None:
+        """`int / int` is FLOAT (matches Python), so it can't fill an INT param."""
+        factor_schema, func_schema = schema_env
+        checker = TypeCheckTransformer(factor_schema, func_schema)
+
+        with pytest.raises(VisitError) as exc_info:
+            checker.transform(parser.parse("return ts_zscore(close, 40 / 2);"))
+
+        assert isinstance(exc_info.value.orig_exc, DslTypeError)
+        assert "No matching overload for 'ts_zscore'" in str(exc_info.value.orig_exc)
+
+    def test_floor_division_is_int(
+        self, schema_env: tuple[dict[str, DslType], dict[str, list[dict[str, Any]]]]
+    ) -> None:
+        """`int // int` is INT, so it can fill an INT param such as a window."""
+        factor_schema, func_schema = schema_env
+        checker = TypeCheckTransformer(factor_schema, func_schema)
+
+        tree = parser.parse("return ts_zscore(close, 40 // 2);")
+        assert checker.transform(tree) == DslType.DATAFRAME
+
+    @pytest.mark.parametrize(
+        "expr", ["close // 2", "2 // close", "4.0 // 2", "4 // 2.0"]
+    )
+    def test_floor_division_requires_int(
+        self,
+        schema_env: tuple[dict[str, DslType], dict[str, list[dict[str, Any]]]],
+        expr: str,
+    ) -> None:
+        """`//` is defined only on int operands."""
+        factor_schema, func_schema = schema_env
+        checker = TypeCheckTransformer(factor_schema, func_schema)
+
+        with pytest.raises(VisitError) as exc_info:
+            checker.transform(parser.parse(f"x = {expr}; return close;"))
+
+        assert isinstance(exc_info.value.orig_exc, DslTypeError)
+        assert "Floor division" in str(exc_info.value.orig_exc)
 
     def test_wrong_argument_count(
         self, schema_env: tuple[dict[str, DslType], dict[str, list[dict[str, Any]]]]

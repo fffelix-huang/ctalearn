@@ -7,6 +7,8 @@ from ctalearn.dsl.schema import (
     DslType,
     match_signature,
     resolve_binop_type,
+    resolve_div_type,
+    resolve_floordiv_type,
     resolve_neg_type,
 )
 
@@ -87,8 +89,12 @@ class TypeCheckTransformer(Transformer[Any, DslType]):
         return self._binop(left, right)
 
     def div(self, left: DslType, right: DslType) -> DslType:
-        """Infer the return type for a division operation."""
-        return self._binop(left, right)
+        """Infer the return type for a true division (`/`): never INT."""
+        return resolve_div_type(left, right)
+
+    def floordiv(self, left: DslType, right: DslType) -> DslType:
+        """Infer the return type for a floor division (`//`): INT only."""
+        return resolve_floordiv_type(left, right)
 
     def neg(self, val_type: DslType) -> DslType:
         """Infer the return type for a negation operation."""

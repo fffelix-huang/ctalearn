@@ -22,8 +22,11 @@ Rules:
 
 - **Statements end in `;`.** Each assignment binds a `CNAME` (identifier) to an
   expression. The final `return <expr>;` is required and is the program's value.
-- **Operators:** `+`, `-`, `*`, `/` with the usual precedence (`*`/`/` bind
-  tighter than `+`/`-`); parenthesize to override. Unary minus (`-x`) is allowed.
+- **Operators:** `+`, `-`, `*`, `/`, `//` with the usual precedence (`*`, `/`,
+  `//` bind tighter than `+`/`-`); parenthesize to override. Unary minus (`-x`)
+  is allowed. `/` is true division (`7 / 2` is `3.5`); `//` is floor division
+  on ints only (`7 // 2` is `3`) — use it to compute an int argument such as a
+  window length.
 - **Function calls:** `name(arg, arg, ...)`. Arguments are positional only —
   there are no keyword arguments. Optional parameters are trailing and may be
   omitted to take their default (see the [builtins table](#built-in-functions)).
@@ -45,7 +48,9 @@ Static type checking uses four virtual types ([`DslType`](api/dsl.md)):
 `DataFrame`, `float`, `int`, `str`. Arithmetic is defined only on `DataFrame`,
 `float` and `int` — using `+ - * /` or unary `-` on any other type (e.g. a `str`)
 is a type error. A binary op touching a `DataFrame`
-broadcasts to `DataFrame`; otherwise `float` wins over `int`. A `str` argument
+broadcasts to `DataFrame`; otherwise `float` wins over `int`, and `/` always
+gives at least `float` (`int / int` is `float`). `//` accepts only two `int`s
+and gives an `int`. A `str` argument
 matches only a `str` parameter (no coercion either way). Passing a `float`
 where an `int` is required (e.g. a window length) is a type error caught before
 any data is touched. (There's no `bool` type — the grammar has no bool literal,

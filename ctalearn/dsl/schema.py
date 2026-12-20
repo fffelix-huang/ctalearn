@@ -117,3 +117,31 @@ def resolve_binop_type(left: DslType, right: DslType) -> DslType:
         return DslType.FLOAT
 
     return DslType.INT
+
+
+def resolve_div_type(left: DslType, right: DslType) -> DslType:
+    """Resolve the resulting type of true division (`/`).
+
+    Like `resolve_binop_type`, but `int / int` is FLOAT: the runtime uses
+    Python's `/`, which always yields a float.
+
+    Raises:
+        DslTypeError: If either operand type has no arithmetic defined.
+    """
+    result = resolve_binop_type(left, right)
+    return DslType.FLOAT if result == DslType.INT else result
+
+
+def resolve_floordiv_type(left: DslType, right: DslType) -> DslType:
+    """Resolve the resulting type of floor division (`//`).
+
+    Defined only on two ints, giving an int (e.g. a window length).
+
+    Raises:
+        DslTypeError: If either operand is not an int.
+    """
+    if left != DslType.INT or right != DslType.INT:
+        raise DslTypeError(
+            f"Floor division requires int operands, got {left.value} // {right.value}"
+        )
+    return DslType.INT

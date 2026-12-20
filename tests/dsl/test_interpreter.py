@@ -173,6 +173,24 @@ class TestInterpreter:
         assert run("return close / open;")._df["v"].to_list() == [4.0, 3.0, 2.0]
         assert run("return -close;")._df["v"].to_list() == [-4.0, -6.0, -8.0]
 
+    def test_floor_division(self) -> None:
+        """`//` floors int operands and the result feeds an int parameter."""
+        from ctalearn.dsl import BUILTIN_FUNCTIONS
+
+        loaders = {"close": lambda: _make_df([1.0, 2.0, 3.0, 4.0])}
+
+        def run(code: str) -> Any:
+            return ExecutionTransformer(BUILTIN_FUNCTIONS, loaders).transform(
+                parser.parse(code)
+            )
+
+        assert run("return ts_mean(close, 7 // 2);")._df["v"].to_list() == [
+            None,
+            None,
+            2.0,
+            3.0,
+        ]
+
     def test_data_loader_failure(
         self, runtime_env: tuple[dict[str, Any], dict[str, Any], set[str]]
     ) -> None:
