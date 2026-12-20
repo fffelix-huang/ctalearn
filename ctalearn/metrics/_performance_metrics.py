@@ -32,10 +32,16 @@ def simulate_trade(
     traded, so its target share of capital stays in cash. Note that a
     delisted asset (no price ever again) stays held at its last price.
 
+    A null/NaN target weight is treated as 0, so the position is closed on
+    that bar (and re-entered once a weight returns, paying fees both ways).
+    To hold the previous position through missing signals instead, forward
+    fill the weights first with ``ts_ffill``.
+
     Parameters
     ----------
     weights : DataFrame
         Target weights per asset; defines the simulation start/end.
+        Null/NaN means a target of 0 (flat), not "keep the current position".
     prices : DataFrame
         Asset prices; filtered to the weight horizon and aligned by column.
     fee : float
