@@ -538,8 +538,10 @@ def ts_corr(df_a: DataFrame, df_b: DataFrame, window: int) -> DataFrame:
     """
     Compute rolling correlation between common columns of two DataFrames.
 
-    Performs an inner join on their respective `time_col` to align timestamps,
-    then calculates the rolling correlation for columns that exist in both DataFrames.
+    Aligns the two frames the same way as `+ - * /` (shared grid at the gcd of
+    their freqs, intersection of their ranges), then computes the rolling
+    correlation for columns present in both. `window` counts bars of the
+    aligned grid, i.e. of the finer freq.
 
     Parameters
     ----------
@@ -560,42 +562,33 @@ def ts_corr(df_a: DataFrame, df_b: DataFrame, window: int) -> DataFrame:
     check_df(df_b, "df_b")
     check_positive(window, "window")
 
-    time_a = df_a.time_col
-    time_b = df_b.time_col
+    # Same alignment as `+ - * /`: shared grid at the gcd freq, inner range.
+    a, b = df_a._align_for_binary(df_b)
+    time_col = a.time_col
+    common_cols = sorted(
+        (set(a._df.columns) - {time_col}) & (set(b._df.columns) - {b.time_col})
+    )
 
-    cols_a = set(df_a._df.columns) - {time_a}
-    cols_b = set(df_b._df.columns) - {time_b}
-    common_cols = sorted(list(cols_a & cols_b))
-
+    name = f"ts_corr({df_a.name}, {df_b.name}, {window})"
     if not common_cols:
         return DataFrame(
-            df_a._df.select(pl.col(time_a)).clear(),
-            time_a,
-            df_a.freq,
-            "None",
-            _skip_validate=True,
+            a._df.select(time_col).clear(), time_col, a.freq, name, _skip_validate=True
         )
 
-    if time_a == time_b:
-        joined = df_a._df.join(df_b._df, on=time_a, how="inner", suffix="_right")
-    else:
-        joined = df_a._df.join(
-            df_b._df, left_on=time_a, right_on=time_b, how="inner", suffix="_right"
-        )
-
-    select_exprs = [pl.col(time_a)]
-
-    for col in common_cols:
-        expr = pl.rolling_corr(
-            pl.col(col), pl.col(f"{col}_right"), window_size=window
-        ).alias(col)
-        select_exprs.append(expr)
-
-    result_pl = joined.select(select_exprs)
-
-    return DataFrame(
-        result_pl, time_a, df_a.freq, f"ts_corr({df_a.name}, {df_b.name}, {window})"
+    joined = a._df.select(time_col, *common_cols).hstack(
+        b._df.select(pl.col(c).alias(f"{c}_right") for c in common_cols)
     )
+    result = joined.select(
+        pl.col(time_col),
+        *[
+            pl.rolling_corr(
+                pl.col(col), pl.col(f"{col}_right"), window_size=window
+            ).alias(col)
+            for col in common_cols
+        ],
+    )
+
+    return DataFrame(result, time_col, a.freq, name, _skip_validate=True)
 
 
 @njit(cache=True)  # type: ignore[untyped-decorator]

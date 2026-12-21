@@ -582,9 +582,51 @@ class TestTsCorr:
         result = ts_corr(df_a, df_b, window=2)
         assert result._df.columns == ["ts"]
         assert len(result._df) == 0
+        assert result.name == "ts_corr(df_a, df_b, 2)"
+
+    def test_mixed_freq_matches_binary_alignment(self) -> None:
+        # Hourly vs daily: must land on the same grid as `a + b` (gcd freq,
+        # daily value held within its own bar), not only the shared timestamps.
+        hours = [datetime(2023, 1, 1) + timedelta(hours=i) for i in range(49)]
+        days = [datetime(2023, 1, 1) + timedelta(days=i) for i in range(3)]
+        df_a = DataFrame(
+            pl.DataFrame({"ts": hours, "val": np.arange(49, dtype=float) ** 2}), "ts"
+        )
+        df_b = DataFrame(pl.DataFrame({"ts": days, "val": [1.0, 5.0, 2.0]}), "ts")
+
+        result = ts_corr(df_a, df_b, window=3)
+        added = df_a + df_b
+
+        assert result.freq == added.freq == 3600
+        assert result._df["ts"].to_list() == added._df["ts"].to_list()
+        # Across the first day boundary df_b steps 1 -> 5 while df_a rises.
+        boundary = result._df.filter(pl.col("ts") == datetime(2023, 1, 2, 1))
+        assert boundary["val"].item() > 0
+
+    def test_offset_grid_aligns_like_binary(self) -> None:
+        # :00 vs :30 hourly bars share no timestamp; old exact join gave 0 rows.
+        base = datetime(2023, 1, 1)
+        df_a = DataFrame(
+            pl.DataFrame(
+                {"ts": [base + timedelta(hours=i) for i in range(6)], "val": [1.0] * 6}
+            ),
+            "ts",
+        )
+        df_b = DataFrame(
+            pl.DataFrame(
+                {
+                    "ts": [base + timedelta(hours=i, minutes=30) for i in range(6)],
+                    "val": [2.0] * 6,
+                }
+            ),
+            "ts",
+        )
+        result = ts_corr(df_a, df_b, window=2)
+        assert result._df["ts"].to_list() == (df_a + df_b)._df["ts"].to_list()
+        assert len(result._df) > 0
 
     def test_different_time_col(self) -> None:
-        # df_b carries a different time column -> exercises the left_on/right_on join.
+        # df_b carries a different time column; result follows df_a's time column.
         ts = pl.datetime_range(
             datetime(2023, 1, 1),
             datetime(2023, 1, 1) + timedelta(seconds=3),
