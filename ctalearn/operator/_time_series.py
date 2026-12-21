@@ -217,48 +217,81 @@ def ts_zscore(df: DataFrame, window: int) -> DataFrame:
     return apply(df, name, zscore_expr)
 
 
-@njit(  # type: ignore[untyped-decorator]
-    cache=True,
-    nogil=True,
-    parallel=False,
-    fastmath={"nsz", "ninf", "reassoc", "arcp", "contract", "afn"},
-)
-def _robust_zscore(
-    arr: NDArray[np.float64], medians: NDArray[np.float64], window: int
-) -> NDArray[np.float64]:
+@njit(cache=True, nogil=True)  # type: ignore[untyped-decorator]
+def _kth_abs_dev(s: NDArray[np.float64], w: int, m: float, k: int) -> float:
+    """k-th smallest (0-indexed) of |s - m|, for sorted ``s`` of length ``w``.
+
+    Split at h = w // 2: A[t] = m - s[h-1-t] and B[t] = s[h+t] - m are both
+    ascending and non-negative, so this is the k-th smallest of two sorted
+    arrays: binary-search how many (i) come from A; B gives k + 1 - i.
+    """
+    h = w // 2
+    a, b = h, w - h
+    lo, hi = max(0, k + 1 - b), min(a, k + 1)
+    while lo < hi:
+        i = (lo + hi) // 2
+        j = k + 1 - i
+        if i < a and j > 0 and (m - s[h - 1 - i]) < (s[h + j - 1] - m):
+            lo = i + 1  # too few from A
+        else:
+            hi = i
+    i = lo
+    j = k + 1 - i
+    va = (m - s[h - i]) if i > 0 else -np.inf
+    vb = (s[h + j - 1] - m) if j > 0 else -np.inf
+    return va if va > vb else vb
+
+
+@njit(cache=True, nogil=True)  # type: ignore[untyped-decorator]
+def _robust_zscore(arr: NDArray[np.float64], window: int) -> NDArray[np.float64]:
+    """Rolling (x - median) / (1.4826 * MAD); NaN while the window has a NaN.
+
+    Keeps the window's non-NaN values sorted (binary-search insert / delete),
+    so the median is the middle element and MAD a k-th-of-two-sorted-arrays
+    pick: O(w) shift + O(log w) per row, no allocation.
+    """
     n = len(arr)
     result = np.full(n, np.nan, dtype=np.float64)
-
-    if n < window:
-        return result
-
-    mad_scale = 1.4826
-    raw_buffer = np.full(window, np.nan, dtype=np.float64)
-    nan_count = window
+    s = np.empty(window, dtype=np.float64)
+    cnt = 0
+    h = window // 2
+    odd = window % 2 == 1
 
     for i in range(n):
-        idx = i % window
+        if i >= window:
+            old = arr[i - window]
+            if not np.isnan(old):
+                r = np.searchsorted(s[:cnt], old)
+                for t in range(r, cnt - 1):
+                    s[t] = s[t + 1]
+                cnt -= 1
 
-        if np.isnan(raw_buffer[idx]):
-            nan_count -= 1
+        x = arr[i]
+        if not np.isnan(x):
+            q = np.searchsorted(s[:cnt], x)
+            for t in range(cnt, q, -1):
+                s[t] = s[t - 1]
+            s[q] = x
+            cnt += 1
 
-        raw_buffer[idx] = arr[i]
-
-        if np.isnan(raw_buffer[idx]):
-            nan_count += 1
-
-        if nan_count > 0:
+        if cnt < window:
             continue
 
-        median = medians[i]
-        if np.isnan(median):
+        # Polars' rolling_median interpolates: lo + (hi - lo) * 0.5.
+        median = s[h] if odd else s[h - 1] + (s[h] - s[h - 1]) * 0.5
+        if np.isnan(median):  # e.g. -inf and inf in the window
             continue
 
-        mad = np.median(np.abs(raw_buffer - median))
+        if odd:
+            mad = _kth_abs_dev(s, window, median, h)
+        else:
+            lo_dev = _kth_abs_dev(s, window, median, h - 1)
+            hi_dev = _kth_abs_dev(s, window, median, h)
+            mad = (lo_dev + hi_dev) / 2.0
 
-        adjusted_mad = mad_scale * mad
+        adjusted_mad = 1.4826 * mad
         if adjusted_mad > 1e-12:
-            result[i] = (arr[i] - median) / adjusted_mad
+            result[i] = (x - median) / adjusted_mad
         else:
             result[i] = 0.0
 
@@ -276,40 +309,8 @@ def ts_robust_zscore(df: DataFrame, window: int) -> DataFrame:
     check_df(df)
     check_positive(window, "window")
 
-    final_name = f"ts_robust_zscore({df.name}, {window})"
-
-    target_cols = [c for c in df._df.columns if c != df.time_col]
-
-    df_median = ts_median(df, window=window).rename(
-        {col: f"{col}_temp" for col in target_cols}
-    )
-    df = df.concat(df_median)
-
-    df = df.select(
-        pl.col(df.time_col),
-        *[
-            pl.struct(
-                [
-                    pl.col(col),
-                    pl.col(f"{col}_temp"),
-                ]
-            )
-            .map_batches(
-                lambda s, col=col: _robust_zscore(  # type: ignore[misc]
-                    s.struct.field(col).to_numpy().astype(np.float64),
-                    s.struct.field(f"{col}_temp").to_numpy().astype(np.float64),
-                    window,
-                ),
-                return_dtype=pl.Float64,
-            )
-            .fill_nan(None)
-            .alias(col)
-            for col in target_cols
-        ],
-    )
-
-    df.name = final_name
-    return df
+    name = f"ts_robust_zscore({df.name}, {window})"
+    return map_columns(df, name, lambda a: _robust_zscore(a, window))
 
 
 def ts_sum(df: DataFrame, window: int) -> DataFrame:

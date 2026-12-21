@@ -306,6 +306,58 @@ class TestTsRobustZscore:
         expected = _create_df(expected_data, name="ts_robust_zscore(df, 3)")
         assert_df_equal(result, expected)
 
+    def test_even_window(self) -> None:
+        # Even window: median and MAD average the two middle values.
+        df = _create_df({"val": [1.0, 2.0, 4.0, 8.0, 16.0]})
+        result = ts_robust_zscore(df, window=4)
+
+        # [1, 2, 4, 8]: median 3, |dev| = [2, 1, 1, 5] -> MAD (1 + 2) / 2 = 1.5
+        # [2, 4, 8, 16]: median 6, |dev| = [4, 2, 2, 10] -> MAD (2 + 4) / 2 = 3
+        C = 1.4826
+        expected = _create_df(
+            {"val": [None, None, None, (8 - 3) / (C * 1.5), (16 - 6) / (C * 3.0)]},
+            name="ts_robust_zscore(df, 4)",
+        )
+        assert_df_equal(result, expected)
+
+    def test_null_in_window(self) -> None:
+        # Any null in the window -> null, until it leaves the window.
+        df = _create_df({"val": [1.0, 2.0, None, 4.0, 5.0, 6.0, 7.0]})
+        result = ts_robust_zscore(df, window=3)
+
+        C = 1.4826
+        expected = _create_df(
+            {"val": [None, None, None, None, None, 1 / C, 1 / C]},
+            name="ts_robust_zscore(df, 3)",
+        )
+        assert_df_equal(result, expected)
+
+    def test_zero_mad_not_constant(self) -> None:
+        # [1, 5, 5, 5]: median 5, |dev| = [4, 0, 0, 0] -> MAD 0 -> 0.
+        df = _create_df({"val": [1.0, 5.0, 5.0, 5.0]})
+        result = ts_robust_zscore(df, window=4)
+        expected = _create_df(
+            {"val": [None, None, None, 0.0]}, name="ts_robust_zscore(df, 4)"
+        )
+        assert_df_equal(result, expected)
+
+    @pytest.mark.parametrize("window", [2, 4, 5, 20, 21])
+    def test_matches_brute_force(self, window: int) -> None:
+        rng = np.random.default_rng(0)
+        x = rng.standard_normal(300)
+        x[::37] = np.round(x[::37])  # some ties
+        result = ts_robust_zscore(_create_df({"val": x}), window=window)
+
+        expected = np.full(len(x), np.nan)
+        for i in range(window - 1, len(x)):
+            win = x[i - window + 1 : i + 1]
+            median = np.median(win)
+            mad = 1.4826 * np.median(np.abs(win - median))
+            expected[i] = (x[i] - median) / mad if mad > 1e-12 else 0.0
+
+        got = result._df["val"].fill_null(np.nan).to_numpy()
+        np.testing.assert_allclose(got, expected, rtol=1e-12, atol=0)
+
     def test_invalid_type(self) -> None:
         with pytest.raises(TypeError, match="Type of `df` should be DataFrame"):
             ts_robust_zscore("invalid_type", window=3)  # type: ignore[arg-type]
