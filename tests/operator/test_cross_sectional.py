@@ -9,11 +9,11 @@ from sklearn.decomposition import PCA
 from ctalearn.core.dataframe import DataFrame
 from ctalearn.operator._cross_sectional import (
     cs_mean,
+    cs_normalize,
     cs_pca,
     cs_rank,
     cs_winsorize,
     cs_zscore,
-    process_alpha_weights,
     regression_neut,
     vector_neut,
 )
@@ -593,7 +593,7 @@ class TestRegressionNeut:
         assert np.isnan(result._df.select(cols).to_numpy()).all()
 
 
-class TestProcessAlphaWeights:
+class TestCsNormalize:
     def test_neutralize_true(self) -> None:
         raw_df = pl.DataFrame(
             {
@@ -618,10 +618,14 @@ class TestProcessAlphaWeights:
             }
         )
         expected_df = DataFrame(
-            expected_raw_df, time_col="timestamp", freq=5, _skip_validate=True
+            expected_raw_df,
+            time_col="timestamp",
+            freq=5,
+            name=f"cs_normalize({df.name}, neutralize=True)",
+            _skip_validate=True,
         )
 
-        result_df = process_alpha_weights(df, neutralize=True)
+        result_df = cs_normalize(df, neutralize=True)
         assert_df_equal(result_df, expected_df)
 
     def test_neutralize_false(self) -> None:
@@ -648,10 +652,14 @@ class TestProcessAlphaWeights:
             }
         )
         expected_df = DataFrame(
-            expected_raw_df, time_col="timestamp", freq=5, _skip_validate=True
+            expected_raw_df,
+            time_col="timestamp",
+            freq=5,
+            name=f"cs_normalize({df.name}, neutralize=False)",
+            _skip_validate=True,
         )
 
-        result_df = process_alpha_weights(df, neutralize=False)
+        result_df = cs_normalize(df, neutralize=False)
         assert_df_equal(result_df, expected_df)
 
     def test_with_nulls(self) -> None:
@@ -680,15 +688,19 @@ class TestProcessAlphaWeights:
             }
         )
         expected_df = DataFrame(
-            expected_raw_df, time_col="timestamp", freq=5, _skip_validate=True
+            expected_raw_df,
+            time_col="timestamp",
+            freq=5,
+            name=f"cs_normalize({df.name}, neutralize=False)",
+            _skip_validate=True,
         )
 
-        result_df = process_alpha_weights(df, neutralize=False)
+        result_df = cs_normalize(df, neutralize=False)
         assert_df_equal(result_df, expected_df)
 
     def test_invalid_type(self) -> None:
         with pytest.raises(TypeError, match="Type of `df` should be DataFrame"):
-            process_alpha_weights("invalid_type")  # type: ignore[arg-type]
+            cs_normalize("invalid_type")  # type: ignore[arg-type]
 
 
 class TestCsPca:

@@ -46,7 +46,7 @@ Four modules, all accepting and returning `DataFrame`:
 | Module | Prefix | Purpose |
 |---|---|---|
 | `_arithmetic.py` | — | Element-wise transforms: `log`, `sqrt`, `cbrt`, `sign`, `symmetric_log`, etc. |
-| `_cross_sectional.py` | `cs_` | Row-wise (across assets): `cs_rank`, `cs_zscore`, `cs_winsorize`, `cs_mean`, `cs_pca`, `vector_neut`, `regression_neut`, `process_alpha_weights` |
+| `_cross_sectional.py` | `cs_` | Row-wise (across assets): `cs_rank`, `cs_zscore`, `cs_winsorize`, `cs_mean`, `cs_normalize`, `cs_pca`, `vector_neut`, `regression_neut` |
 | `_time_series.py` | `ts_` | Column-wise (through time): `ts_rank`, `ts_mean`, `ts_std_dev`, `ts_delta`, `ts_corr`, `ts_zscore`, `ts_hurst_exponent`, etc. |
 | `_strategy.py` | — | Signal-to-weight strategies: `trend`, `trend_reverse`, `trend_mean_reversion`, etc. No enforced prefix — current entry-exit strategies happen to start with `trend_`, but that's not a guaranteed convention. |
 

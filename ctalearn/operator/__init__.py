@@ -9,11 +9,11 @@ from ctalearn.operator._arithmetic import (
 )
 from ctalearn.operator._cross_sectional import (
     cs_mean,
+    cs_normalize,
     cs_pca,
     cs_rank,
     cs_winsorize,
     cs_zscore,
-    process_alpha_weights,
     regression_neut,
     vector_neut,
 )
@@ -54,11 +54,11 @@ __all__ = [
     "symmetric_log",
     "symmetric_sqrt",
     "cs_mean",
+    "cs_normalize",
     "cs_pca",
     "cs_rank",
     "cs_winsorize",
     "cs_zscore",
-    "process_alpha_weights",
     "regression_neut",
     "vector_neut",
     "trend",

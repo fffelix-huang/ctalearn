@@ -395,21 +395,17 @@ def regression_neut(
     )
 
 
-def process_alpha_weights(
-    alpha_signals: DataFrame, neutralize: bool = True
-) -> DataFrame:
+def cs_normalize(df: DataFrame, neutralize: bool = True) -> DataFrame:
     """
-    Processes raw alpha signal matrix by applying optional neutralization
-    and subsequent normalization to each row independently.
+    Turn signals into portfolio weights, row by row: optionally demean, then
+    L1-normalize so each row's absolute weights sum to 1 (gross exposure 1).
 
-    This function transforms a matrix of raw alpha scores into a matrix of
-    portfolio weight vectors, ensuring NaN values are converted to zero weights.
+    NaN inputs become 0.0 weights.
 
     Parameters
     ----------
-    alpha_signals : DataFrame
-        A DataFrame of raw alpha values, where each row represents a
-        different period or asset universe.
+    df : DataFrame
+        Wide panel of raw signal values, one column per asset.
     neutralize : bool, default=True
         If True, each row (signal vector) is market-neutralized by
         subtracting its mean (calculated from non-NaN values), resulting
@@ -422,28 +418,32 @@ def process_alpha_weights(
         For each row, the absolute sum of non-zero weights is scaled to 1.0.
         All input NaN values are set to 0.0, indicating no capital allocation.
     """
-    check_df(alpha_signals)
+    check_df(df)
 
-    df = alpha_signals._df
-    asset_cols = value_cols(alpha_signals)
+    out = df._df
+    asset_cols = value_cols(df)
     asset_exprs = pl.col(asset_cols)
 
     # 1. Neutralization
     if neutralize:
         row_means = pl.mean_horizontal(asset_cols)
-        df = df.with_columns(
+        out = out.with_columns(
             (pl.col(name) - row_means).alias(name) for name in asset_cols
         )
 
     # 2. Normalization
     row_abs_sums = pl.sum_horizontal(asset_exprs.abs())
-    df = df.with_columns(
+    out = out.with_columns(
         (pl.col(name) / row_abs_sums).fill_nan(0.0).fill_null(0.0).alias(name)
         for name in asset_cols
     )
 
     return DataFrame(
-        df, alpha_signals.time_col, freq=alpha_signals.freq, _skip_validate=True
+        out,
+        df.time_col,
+        freq=df.freq,
+        name=f"cs_normalize({df.name}, neutralize={neutralize})",
+        _skip_validate=True,
     )
 
 
