@@ -56,8 +56,12 @@ def cs_mean(df: DataFrame, ignore_nan: bool = True) -> DataFrame:
             pl.when(any_null).then(None).otherwise(pl.mean_horizontal(asset_cols))
         )
 
-    # Broadcast mean to all original columns
-    out_pl = base.select(pl.col(df.time_col), *[mean_val.alias(c) for c in asset_cols])
+    # Compute the row mean once, then broadcast it to every column. Eager
+    # select does no CSE, so repeating `mean_val` per column costs O(cols^2).
+    mean_s = base.select(mean_val).to_series()
+    out_pl = base.select(pl.col(df.time_col)).with_columns(
+        mean_s.alias(c) for c in asset_cols
+    )
     return df._derive(out_pl, name)
 
 
@@ -424,15 +428,18 @@ def cs_normalize(df: DataFrame, neutralize: bool = True) -> DataFrame:
     asset_cols = value_cols(df)
     asset_exprs = pl.col(asset_cols)
 
+    # Row aggregates are computed once as Series: eager with_columns does no
+    # CSE, so repeating the expression per column would cost O(cols^2).
+
     # 1. Neutralization
     if neutralize:
-        row_means = pl.mean_horizontal(asset_cols)
+        row_means = out.select(pl.mean_horizontal(asset_cols)).to_series()
         out = out.with_columns(
             (pl.col(name) - row_means).alias(name) for name in asset_cols
         )
 
     # 2. Normalization
-    row_abs_sums = pl.sum_horizontal(asset_exprs.abs())
+    row_abs_sums = out.select(pl.sum_horizontal(asset_exprs.abs())).to_series()
     out = out.with_columns(
         (pl.col(name) / row_abs_sums).fill_nan(0.0).fill_null(0.0).alias(name)
         for name in asset_cols

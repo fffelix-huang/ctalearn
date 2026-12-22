@@ -59,6 +59,8 @@ def _bench_df(rows: int, cols: int) -> DataFrame:
 
 
 BENCH_SHAPES = [(2000, 10), (20000, 50)]
+# Wide table for row-wise ops whose cost grows with column count.
+WIDE_BENCH_SHAPES = [*BENCH_SHAPES, (5000, 200)]
 
 
 class TestCsRank:
@@ -243,6 +245,12 @@ class TestCsMean:
         result = cs_mean(df)
         assert result.columns == ["ts"]
         assert len(result._df) == 2
+
+    @pytest.mark.benchmark(group="cs_mean", min_rounds=30, disable_gc=True)
+    @pytest.mark.parametrize("shape", WIDE_BENCH_SHAPES, ids=lambda s: f"{s[0]}x{s[1]}")
+    def test_benchmark(self, benchmark: Any, shape: tuple[int, int]) -> None:
+        df = _bench_df(*shape)
+        _ = benchmark(cs_mean, df)
 
 
 class TestCsZscore:
@@ -737,6 +745,12 @@ class TestCsNormalize:
     def test_invalid_type(self) -> None:
         with pytest.raises(TypeError, match="Type of `df` should be DataFrame"):
             cs_normalize("invalid_type")  # type: ignore[arg-type]
+
+    @pytest.mark.benchmark(group="cs_normalize", min_rounds=30, disable_gc=True)
+    @pytest.mark.parametrize("shape", WIDE_BENCH_SHAPES, ids=lambda s: f"{s[0]}x{s[1]}")
+    def test_benchmark(self, benchmark: Any, shape: tuple[int, int]) -> None:
+        df = _bench_df(*shape)
+        _ = benchmark(cs_normalize, df)
 
 
 class TestCsPca:
