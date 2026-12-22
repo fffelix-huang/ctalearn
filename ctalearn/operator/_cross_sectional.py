@@ -522,7 +522,7 @@ def cs_pca(
         """One DataFrame per component; a lone component is returned bare."""
         prefix = f"cs_pca({df.name}, {window}, {n_components}, output='{output}')"
         result_dfs = tuple(
-            from_numpy(df, data, target_cols, f"{prefix}_PC{i + 1}", validate=False)
+            from_numpy(df, data, target_cols, f"{prefix}_PC{i + 1}")
             for i, data in enumerate(result_data_list)
         )
         return result_dfs[0] if len(result_dfs) == 1 else result_dfs

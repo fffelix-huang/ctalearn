@@ -43,6 +43,24 @@ def _create_df(data: Any, name: str = "df") -> DataFrame:
     return DataFrame(pl_df.with_columns(ts=dates), "ts", name=name)
 
 
+def _bench_df(rows: int, cols: int) -> DataFrame:
+    rng = np.random.default_rng(42)
+    x = rng.standard_normal((rows, cols))
+    x[rng.random((rows, cols)) < 0.01] = np.nan
+    ts = pl.datetime_range(
+        datetime(2023, 1, 1),
+        datetime(2023, 1, 1) + timedelta(hours=rows - 1),
+        "1h",
+        eager=True,
+    )
+    return DataFrame(
+        pl.DataFrame({"ts": ts, **{f"c{i}": x[:, i] for i in range(cols)}}), "ts"
+    )
+
+
+BENCH_SHAPES = [(2000, 10), (20000, 50)]
+
+
 class TestCsRank:
     def test_multi_dims_ignore_nan(self) -> None:
         x = [
@@ -102,6 +120,12 @@ class TestCsRank:
             [[0.5], [None], [0.5]], name="cs_rank(df, ignore_nan=True)"
         )
         assert_df_equal(result, expected)
+
+    @pytest.mark.benchmark(group="cs_rank", min_rounds=30, disable_gc=True)
+    @pytest.mark.parametrize("shape", BENCH_SHAPES, ids=lambda s: f"{s[0]}x{s[1]}")
+    def test_benchmark(self, benchmark: Any, shape: tuple[int, int]) -> None:
+        df = _bench_df(*shape)
+        _ = benchmark(cs_rank, df)
 
 
 class TestCsMean:
@@ -257,6 +281,12 @@ class TestCsZscore:
         with pytest.raises(TypeError, match="Type of `df` should be DataFrame"):
             cs_zscore("invalid_type")  # type: ignore[arg-type]
 
+    @pytest.mark.benchmark(group="cs_zscore", min_rounds=30, disable_gc=True)
+    @pytest.mark.parametrize("shape", BENCH_SHAPES, ids=lambda s: f"{s[0]}x{s[1]}")
+    def test_benchmark(self, benchmark: Any, shape: tuple[int, int]) -> None:
+        df = _bench_df(*shape)
+        _ = benchmark(cs_zscore, df)
+
 
 class TestCsWinsorize:
     def test_multi_dims_ignore_nan(self) -> None:
@@ -297,6 +327,12 @@ class TestCsWinsorize:
     def test_invalid_type(self) -> None:
         with pytest.raises(TypeError, match="Type of `df` should be DataFrame"):
             cs_winsorize("invalid_type", std=4)  # type: ignore[arg-type]
+
+    @pytest.mark.benchmark(group="cs_winsorize", min_rounds=30, disable_gc=True)
+    @pytest.mark.parametrize("shape", BENCH_SHAPES, ids=lambda s: f"{s[0]}x{s[1]}")
+    def test_benchmark(self, benchmark: Any, shape: tuple[int, int]) -> None:
+        df = _bench_df(*shape)
+        _ = benchmark(cs_winsorize, df, std=2.0)
 
 
 class TestVectorNeut:

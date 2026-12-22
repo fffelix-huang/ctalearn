@@ -66,14 +66,16 @@ def from_numpy(
     values: NDArray[np.float64],
     cols: list[str],
     name: str,
-    validate: bool = True,
 ) -> DataFrame:
-    """Rebuild a DataFrame from a (T, N) result array on ``df``'s timestamps."""
+    """Rebuild a DataFrame from a (T, N) result array on ``df``'s timestamps.
+
+    Reuses ``df``'s already-validated time column, so no re-validation.
+    """
     out = pl.concat(
         [df._df.select(df.time_col), pl.DataFrame(values, schema=cols)],
         how="horizontal",
     ).fill_nan(None)
-    return DataFrame(out, df.time_col, df.freq, name, _skip_validate=not validate)
+    return df._derive(out, name)
 
 
 @njit(cache=True, nogil=True, parallel=False)  # type: ignore[untyped-decorator]
